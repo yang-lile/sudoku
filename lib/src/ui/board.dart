@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/sudoku_core.dart';
+import '../game/explain.dart';
 
 class BoardPainter extends CustomPainter {
   BoardPainter({
@@ -18,8 +19,7 @@ class BoardPainter extends CustomPainter {
     this.peers,
     this.conflicts = const {},
     this.wrong = const {},
-    this.hint,
-    this.hintHouses = const [],
+    this.step,
     this.highlightSame = true,
     this.mini = false,
     this.fontFamily,
@@ -37,10 +37,9 @@ class BoardPainter extends CustomPainter {
   final Set<int>? peers;
   final Set<int> conflicts;
   final Set<int> wrong;
-  final SudokuHint? hint;
 
-  /// 提示涉及的区域（每个区域 9 个格号）
-  final List<List<int>> hintHouses;
+  /// 正在讲解的一步提示
+  final ExplainStep? step;
   final bool highlightSame;
 
   /// 缩略图模式：不画候选数，线条更细
@@ -145,8 +144,10 @@ class BoardPainter extends CustomPainter {
       fill..color = scheme.surfaceContainerLowest,
     );
 
-    final h = hint;
-    final hintCells = {for (final hs in hintHouses) ...hs};
+    final h = step;
+    final hintCells = {
+      for (final i in h?.houses ?? const <int>[]) ...rules.houses[i],
+    };
     for (var c = 0; c < 81; c++) {
       Color? bg;
       if (rules.extraCells.contains(c)) {
@@ -174,7 +175,14 @@ class BoardPainter extends CustomPainter {
             scheme.surfaceContainerLowest,
           );
         }
-        if (h != null && h.cell == c) bg = scheme.tertiaryContainer;
+        if (h != null && h.place == c) bg = scheme.tertiaryContainer;
+        if (h != null && h.placed.containsKey(c)) {
+          bg = Color.alphaBlend(
+            scheme.secondary.withValues(alpha: 0.18),
+            bg ?? scheme.surfaceContainerLowest,
+          );
+        }
+        if (h != null && h.bad.contains(c)) bg = scheme.errorContainer;
         if (conflicts.contains(c) || wrong.contains(c)) {
           bg = c == selected
               ? Color.alphaBlend(
@@ -185,6 +193,15 @@ class BoardPainter extends CustomPainter {
         }
       }
       if (bg != null) canvas.drawRect(cellRect(c), fill..color = bg);
+      // 讲解里"不能填"的格画斜线
+      if (h != null && h.blocked.contains(c)) {
+        final r = cellRect(c).deflate(cs * 0.12);
+        final pen = Paint()
+          ..color = scheme.error.withValues(alpha: 0.55)
+          ..strokeWidth = cs * 0.04
+          ..strokeCap = StrokeCap.round;
+        canvas.drawLine(r.topLeft, r.bottomRight, pen);
+      }
     }
 
     // 数字与候选数
@@ -203,17 +220,35 @@ class BoardPainter extends CustomPainter {
             : scheme.primary;
         final tp = _text(d, color, big, given);
         tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
-      } else if (h != null && h.cell == c) {
-        final tp = _text(h.digit, scheme.tertiary, big, true);
+      } else if (h != null && h.place == c) {
+        final tp = _text(h.placeDigit, scheme.tertiary, big, true);
+        tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+      } else if (h != null && h.placed.containsKey(c)) {
+        // 分支里假想填上的数字
+        final tp = _text(h.placed[c]!, scheme.secondary, big, false);
         tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
       } else if (!mini && cand != null && cand![c] != 0) {
         final m = cand![c];
-        final elim = h?.eliminations[c] ?? 0;
-        final cause = h?.causes[c] ?? 0;
+        final elim = h?.elims[c] ?? 0;
+        final cause = h?.marks[c] ?? 0;
+        final gone = h?.struck[c] ?? 0;
         for (var k = 1; k <= 9; k++) {
           if (m & (1 << k) == 0) continue;
           final o = _candCenter(c, k, cs);
           Color color = scheme.onSurfaceVariant;
+          if (gone & (1 << k) != 0) {
+            color = scheme.onSurfaceVariant.withValues(alpha: 0.35);
+            final tp = _text(k, color, small, false);
+            tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
+            canvas.drawLine(
+              o - Offset(dot, -dot),
+              o + Offset(dot, -dot),
+              Paint()
+                ..color = scheme.error
+                ..strokeWidth = cs * 0.025,
+            );
+            continue;
+          }
           if (elim & (1 << k) != 0) {
             canvas.drawCircle(o, dot, fill..color = scheme.error);
             color = scheme.onError;
@@ -261,9 +296,26 @@ class BoardPainter extends CustomPainter {
         ..strokeWidth = thick.strokeWidth,
     );
 
+    // 讲解里描边强调的格
+    if (h != null && !mini) {
+      final pen = Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = cs * 0.06
+        ..color = scheme.tertiary;
+      for (final c in h.focus) {
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            cellRect(c).deflate(cs * 0.05),
+            Radius.circular(cs * 0.12),
+          ),
+          pen,
+        );
+      }
+    }
+
     // 链：强关系（假→真）画实线，弱关系（真→假）画细线
     if (h != null && !mini) {
-      for (final chain in h.chains) {
+      for (final chain in h.paths) {
         for (var i = 0; i + 1 < chain.length; i++) {
           final a = chain[i], b = chain[i + 1];
           final strong = !a.on && b.on;

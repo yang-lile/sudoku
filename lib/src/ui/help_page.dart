@@ -1,6 +1,9 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/sudoku_core.dart';
+import '../data/examples.dart';
 import '../data/labels.dart';
+import 'example_page.dart';
 
 class HelpPage extends StatelessWidget {
   const HelpPage({super.key});
@@ -13,6 +16,7 @@ class HelpPage extends StatelessWidget {
     [7, 8, 11, 14, 9, 10, 24],
     [15, 12, 16, 17, 18, 19, 13, 25],
     [20, 21],
+    [26, 27, 28, 29],
   ];
 
   @override
@@ -51,7 +55,9 @@ class HelpPage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.lightbulb_outline_rounded),
                   title: Text('提示'),
-                  subtitle: Text('找出当前最简单的一步，并在盘面上标出依据（强调色）和结论（红色为可删去的候选数）。'),
+                  subtitle: Text(
+                    '找出当前最简单的一步，并按“条件 → 结论”一步步讲给你看：用左右按钮（或方向键）翻页，盘面上会标出每一步用到的区域、候选数和链。',
+                  ),
                 ),
                 const ListTile(
                   leading: Icon(Icons.keyboard_outlined),
@@ -75,14 +81,31 @@ class HelpPage extends StatelessWidget {
                     style: text.bodyMedium,
                   ),
                 ),
-                for (var l = 1; l <= 5; l++) ...[
+                for (var l = 1; l <= kLevelMax; l++) ...[
                   section('${kLevelNames[l]}：${kLevelHints[l]}'),
                   for (final t in _tiers[l])
                     ExpansionTile(
                       title: Text(kTechniqueNames[t]),
                       childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
                       expandedAlignment: Alignment.centerLeft,
-                      children: [Text(kTechniqueHelp[t])],
+                      children: [
+                        Text(kTechniqueHelp[t]),
+                        if (kTechniqueExamples.containsKey(t))
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: TextButton.icon(
+                              onPressed: () => Navigator.of(context).push(
+                                MaterialPageRoute<void>(
+                                  builder: (_) => ExamplePage(technique: t),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.play_circle_outline_rounded,
+                              ),
+                              label: const Text('看例子'),
+                            ),
+                          ),
+                      ],
                     ),
                 ],
               ],

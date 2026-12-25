@@ -11,6 +11,8 @@
  */
 #include "sudoku_core.h"
 
+#include <stddef.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define ALL 0x3FEu
@@ -411,13 +413,17 @@ typedef struct {
   int nk;
   int16_t kc[MAXK];
   uint8_t kd[MAXK], ko[MAXK];
+  /* 网：每个分支的假设、是否矛盾，以及推出结论所必需的事件 */
+  int nb;
+  uint8_t bc[9], bd[9], bdead[9], bn[9];
+  int8_t ec_[9][MAXK], ed_[9][MAXK], ek_[9][MAXK], er_[9][MAXK];
 } Hint;
 
 static void h_reset(Hint *h, int tech) {
   h->tech = tech;
   h->cell = -1;
   h->digit = 0;
-  h->ne = h->nc = h->nh = h->nk = 0;
+  h->ne = h->nc = h->nh = h->nk = h->nb = 0;
 }
 
 static void h_elim(Hint *h, int cell, unsigned mask) {
@@ -1114,6 +1120,363 @@ static int t_forcing(const St *s, Hint *h) {
   return 1;
 }
 
+/* —— 网 ——
+ * 假设某个候选数为真，然后反复应用"格里只剩一个候选数""数字在区域里只剩一个
+ * 位置"，直到不动或出现矛盾。和静态的强弱链不同，传播会动态用上三选一以上的
+ * 约束。每个事件都记下它依赖哪些更早的事件，最后只保留推出结论必需的那些。
+ *   矛盾网：假设 a 为真推出矛盾 ⇒ a 为假
+ *   格网：  一格的每个候选数分别假设，所有不矛盾的分支都推出的结论必然成立
+ *   区域网：一个数字在区域里的每个位置分别假设，同上
+ *   嵌套网：分支内部再对每个候选数做一层矛盾检验（深度 1） */
+#define NET_EV 200
+#define NET_ANT 6000
+#define NET_DEEP_CAP 240
+
+typedef struct {
+  uint8_t cell, digit, kind;
+  int8_t ref;
+  uint16_t ant, nant;
+} NetEv;
+
+typedef struct {
+  uint8_t g[81];
+  uint16_t c[81];
+  int16_t eb[81][10]; /* 候选数被哪个事件删掉；-1 表示分支开始时就不在 */
+  int16_t pe[81];     /* 格被哪个事件填上 */
+  int nev, nant, contra;
+  NetEv ev[NET_EV];
+  int16_t ant[NET_ANT];
+  uint8_t mark[NET_EV];
+} Br;
+
+typedef struct {
+  const St *s; /* 网开始时的盘面：所有分支共同的前提 */
+  int depth;
+} NetCtx;
+
+static int br_event(Br *b, int cell, int d, int kind, int ref) {
+  NetEv *e;
+  if (b->nev >= NET_EV) return -1;
+  e = &b->ev[b->nev];
+  e->cell = (uint8_t)cell;
+  e->digit = (uint8_t)d;
+  e->kind = (uint8_t)kind;
+  e->ref = (int8_t)ref;
+  e->ant = (uint16_t)b->nant;
+  e->nant = 0;
+  return b->nev++;
+}
+
+static void br_ant(Br *b, int idx, int src) {
+  if (src < 0 || b->nant >= NET_ANT) return;
+  b->ant[b->nant++] = (int16_t)src;
+  b->ev[idx].nant++;
+}
+
+static void br_place(Br *b, const Topo *t, int cell, int d, int idx) {
+  int k;
+  unsigned m;
+  for (m = b->c[cell] & ~BIT(d); m; m &= m - 1) b->eb[cell][low_digit(m)] = (int16_t)idx;
+  b->g[cell] = (uint8_t)d;
+  b->c[cell] = 0;
+  b->pe[cell] = (int16_t)idx;
+  for (k = 0; k < t->np[cell]; k++) {
+    int p = t->peer[cell][k];
+    if (b->c[p] & BIT(d)) {
+      b->c[p] &= (uint16_t)~BIT(d);
+      b->eb[p][d] = (int16_t)idx;
+    }
+  }
+}
+
+/* 传播到不动为止。返回 0 表示出现矛盾，矛盾事件记在 contra */
+static int br_propagate(Br *b, const NetCtx *x) {
+  const Topo *t = x->s->t;
+  const uint16_t *orig = x->s->c;
+  int moved = 1, i, h, d, k, e;
+  unsigned m;
+  while (moved) {
+    moved = 0;
+    for (i = 0; i < 81; i++) {
+      if (b->g[i]) continue;
+      if (!b->c[i]) {
+        if ((e = br_event(b, i, 0, SDK_EV_EMPTY, -1)) < 0) return 0;
+        for (m = orig[i]; m; m &= m - 1) br_ant(b, e, b->eb[i][low_digit(m)]);
+        b->contra = e;
+        return 0;
+      }
+      if (pop16(b->c[i]) == 1) {
+        d = low_digit(b->c[i]);
+        if ((e = br_event(b, i, d, SDK_EV_NAKED, -1)) < 0) return 0;
+        for (m = orig[i] & ~BIT(d); m; m &= m - 1) br_ant(b, e, b->eb[i][low_digit(m)]);
+        br_place(b, t, i, d, e);
+        moved = 1;
+      }
+    }
+    for (h = 0; h < t->nh; h++)
+      for (d = 1; d <= 9; d++) {
+        int n = 0, at = -1, done = 0;
+        for (k = 0; k < 9; k++) {
+          int q = t->hc[h][k];
+          if (b->g[q] == d) done = 1;
+          else if (!b->g[q] && (b->c[q] & BIT(d))) n++, at = q;
+        }
+        if (done || n > 1) continue;
+        if ((e = br_event(b, n ? at : 0, d, n ? SDK_EV_HIDDEN : SDK_EV_NOPLACE, h)) < 0) return 0;
+        if (!n) b->ev[e].cell = 0xFF;
+        for (k = 0; k < 9; k++) {
+          int q = t->hc[h][k];
+          if (q != at && (orig[q] & BIT(d))) br_ant(b, e, b->eb[q][d]);
+        }
+        if (!n) {
+          b->contra = e;
+          return 0;
+        }
+        br_place(b, t, at, d, e);
+        moved = 1;
+      }
+  }
+  return 1;
+}
+
+/* 标记推出 idx 所需的全部事件，返回个数 */
+static int br_need(Br *b, int idx) {
+  int stack[NET_EV], n = 0, count = 0, i;
+  memset(b->mark, 0, (size_t)b->nev);
+  stack[n++] = idx;
+  b->mark[idx] = 1;
+  while (n) {
+    const NetEv *e = &b->ev[stack[--n]];
+    count++;
+    for (i = 0; i < e->nant; i++) {
+      int a = b->ant[e->ant + i];
+      if (!b->mark[a]) {
+        b->mark[a] = 1;
+        stack[n++] = a;
+      }
+    }
+  }
+  return count;
+}
+
+/* 深度 1：在分支里对每个候选数再假设一次，推出矛盾的就删掉。
+ * 试探直接在分支上进行，结束后只恢复盘面部分（约 2 KB），不整体复制分支。 */
+static int br_deepen(Br *b, const NetCtx *x) {
+  uint8_t g[81];
+  uint16_t c[81];
+  int16_t eb[81][10], pe[81], need[NET_EV];
+  int changed = 1, q, e;
+  while (changed) {
+    changed = 0;
+    for (q = 0; q < 81; q++)
+      for (e = 1; e <= 9; e++) {
+        int base = b->nev, nant = b->nant, idx, i, nn = 0, dead;
+        if (b->g[q] || !(b->c[q] & BIT(e))) continue;
+        memcpy(g, b->g, sizeof g);
+        memcpy(c, b->c, sizeof c);
+        memcpy(eb, b->eb, sizeof eb);
+        memcpy(pe, b->pe, sizeof pe);
+        idx = br_event(b, q, e, SDK_EV_ASSUME, -1);
+        if (idx < 0) return 1;
+        br_place(b, x->s->t, q, e, idx);
+        dead = !br_propagate(b, x) && b->contra >= 0;
+        if (dead) {
+          br_need(b, b->contra);
+          for (i = 0; i < base; i++)
+            if (b->mark[i]) need[nn++] = (int16_t)i;
+        }
+        memcpy(b->g, g, sizeof g);
+        memcpy(b->c, c, sizeof c);
+        memcpy(b->eb, eb, sizeof eb);
+        memcpy(b->pe, pe, sizeof pe);
+        b->nev = base;
+        b->nant = nant;
+        b->contra = -1;
+        if (!dead) continue;
+        if ((idx = br_event(b, q, e, SDK_EV_SUB, -1)) < 0) return 1;
+        for (i = 0; i < nn; i++) br_ant(b, idx, need[i]);
+        b->c[q] &= (uint16_t)~BIT(e);
+        b->eb[q][e] = (int16_t)idx;
+        changed = 1;
+        if (!br_propagate(b, x)) return 0;
+      }
+  }
+  return 1;
+}
+
+static void br_run(Br *b, const NetCtx *x, int cell, int d) {
+  int idx;
+  memcpy(b->g, x->s->g, 81);
+  memcpy(b->c, x->s->c, sizeof b->c);
+  memset(b->eb, 0xFF, sizeof b->eb);
+  memset(b->pe, 0xFF, sizeof b->pe);
+  b->nev = b->nant = 0;
+  b->contra = -1;
+  idx = br_event(b, cell, d, SDK_EV_ASSUME, -1);
+  br_place(b, x->s->t, cell, d, idx);
+  if (br_propagate(b, x) && x->depth) br_deepen(b, x);
+}
+
+/* 候选结论 */
+typedef struct {
+  int cost, cell, digit, place; /* place：1 填数，0 删数 */
+  int tech, nb, house;
+  int br[9];  /* 用到的分支 */
+  int ev[9];  /* 每个分支里推出结论的事件 */
+} NetPick;
+
+/* 一组分支（同一格的各候选，或同一数字在区域内的各位置）能推出的最省事的结论 */
+static void net_group(Br *brs, const int *ids, int n, int tech, int house, const St *s, NetPick *best) {
+  int alive = 0, dead_cost = 0, i, y, v;
+  for (i = 0; i < n; i++) {
+    Br *b = &brs[ids[i]];
+    if (b->contra >= 0) {
+      int c = br_need(b, b->contra);
+      if (c > MAXK) return;
+      dead_cost += c;
+    } else {
+      alive++;
+    }
+  }
+  if (alive < 2) return; /* 只剩一个分支时，矛盾网的结论更直接 */
+  for (y = 0; y < 81; y++) {
+    if (s->g[y]) continue;
+    for (v = 1; v <= 9; v++) {
+      int place, cost = dead_cost, ok = 1, ev[9];
+      if (!(s->c[y] & BIT(v))) continue;
+      /* 先看能否填数：所有活着的分支都在 y 填了 v */
+      for (place = 1; place >= 0; place--) {
+        cost = dead_cost;
+        ok = 1;
+        for (i = 0; i < n && ok; i++) {
+          Br *b = &brs[ids[i]];
+          int e;
+          if (b->contra >= 0) {
+            ev[i] = b->contra;
+            continue;
+          }
+          e = place ? (b->g[y] == v ? b->pe[y] : -1) : b->eb[y][v];
+          if (e < 0) {
+            ok = 0;
+            break;
+          }
+          ev[i] = e;
+          e = br_need(b, e);
+          if (e > MAXK) ok = 0;
+          cost += e;
+        }
+        if (ok) break;
+      }
+      if (!ok || cost >= best->cost) continue;
+      best->cost = cost;
+      best->cell = y;
+      best->digit = v;
+      best->place = place;
+      best->tech = tech;
+      best->house = house;
+      best->nb = n;
+      for (i = 0; i < n; i++) {
+        best->br[i] = ids[i];
+        best->ev[i] = ev[i];
+      }
+    }
+  }
+}
+
+static int t_net(const St *s, Hint *h, int depth) {
+  const Topo *t = s->t;
+  NetCtx x;
+  NetPick best;
+  Br *brs;
+  int16_t at[81][10];
+  int n = 0, c, d, i, k, hh;
+  x.s = s;
+  x.depth = depth;
+  for (c = 0; c < 81; c++)
+    if (!s->g[c]) n += pop16(s->c[c]);
+  /* 嵌套网的代价约为候选数的平方，候选数太多时不做 */
+  if (depth && n > NET_DEEP_CAP) return 0;
+  if (!n || !(brs = (Br *)malloc(sizeof(Br) * (size_t)n))) return 0;
+  memset(at, 0xFF, sizeof at);
+  n = 0;
+  for (c = 0; c < 81; c++)
+    for (d = 1; d <= 9; d++)
+      if (!s->g[c] && (s->c[c] & BIT(d))) {
+        at[c][d] = (int16_t)n;
+        br_run(&brs[n++], &x, c, d);
+      }
+  memset(&best, 0, sizeof best);
+  best.cost = 0x7FFFFFFF;
+  /* 矛盾网 */
+  for (c = 0; c < 81; c++)
+    for (d = 1; d <= 9; d++) {
+      Br *b;
+      int cost;
+      if (at[c][d] < 0 || (b = &brs[at[c][d]])->contra < 0) continue;
+      cost = br_need(b, b->contra);
+      if (cost > MAXK || cost >= best.cost) continue;
+      best.cost = cost;
+      best.cell = c;
+      best.digit = d;
+      best.place = 0;
+      best.tech = SDK_T_NET_CONTRA;
+      best.house = -1;
+      best.nb = 1;
+      best.br[0] = at[c][d];
+      best.ev[0] = b->contra;
+    }
+  /* 格网 */
+  for (c = 0; c < 81; c++) {
+    int ids[9], m = 0;
+    for (d = 1; d <= 9; d++)
+      if (at[c][d] >= 0) ids[m++] = at[c][d];
+    if (m >= 2) net_group(brs, ids, m, SDK_T_CELL_NET, -1, s, &best);
+  }
+  /* 区域网 */
+  for (hh = 0; hh < t->nh; hh++)
+    for (d = 1; d <= 9; d++) {
+      int ids[9], m = 0;
+      for (k = 0; k < 9; k++) {
+        int q = t->hc[hh][k];
+        if (at[q][d] >= 0) ids[m++] = at[q][d];
+      }
+      if (m >= 2) net_group(brs, ids, m, SDK_T_UNIT_NET, hh, s, &best);
+    }
+  if (best.cost == 0x7FFFFFFF) {
+    free(brs);
+    return 0;
+  }
+  h_reset(h, depth ? SDK_T_DEEP_NET : best.tech);
+  if (best.place) {
+    h->cell = best.cell;
+    h->digit = best.digit;
+  } else {
+    h_elim(h, best.cell, BIT(best.digit));
+  }
+  if (best.house >= 0) h_house(h, best.house);
+  for (i = 0; i < best.nb; i++) {
+    Br *b = &brs[best.br[i]];
+    int e, m = 0;
+    br_need(b, best.ev[i]);
+    h->bc[i] = b->ev[0].cell;
+    h->bd[i] = b->ev[0].digit;
+    h->bdead[i] = (uint8_t)(b->contra >= 0);
+    h_cause(h, b->ev[0].cell, BIT(b->ev[0].digit));
+    for (e = 0; e < b->nev && m < MAXK; e++)
+      if (b->mark[e]) {
+        h->ec_[i][m] = (int8_t)(b->ev[e].cell == 0xFF ? -1 : b->ev[e].cell);
+        h->ed_[i][m] = (int8_t)b->ev[e].digit;
+        h->ek_[i][m] = (int8_t)b->ev[e].kind;
+        h->er_[i][m] = b->ev[e].ref;
+        m++;
+      }
+    h->bn[i] = (uint8_t)m;
+  }
+  h->nb = best.nb;
+  free(brs);
+  return 1;
+}
+
 /* 技巧 → 难度层级（1..5） */
 static int tier_of(int tech) {
   switch (tech) {
@@ -1144,13 +1507,19 @@ static int tier_of(int tech) {
     case SDK_T_XCHAIN:
     case SDK_T_XYCHAIN:
       return 4;
+    case SDK_T_NET_CONTRA:
+    case SDK_T_CELL_NET:
+    case SDK_T_UNIT_NET:
+    case SDK_T_DEEP_NET:
+      return 6;
     default:
       return 5;
   }
 }
 
 static const int16_t kWeight[SDK_T_COUNT] = {
-    0, 0, 1, 2, 12, 15, 20, 30, 40, 50, 60, 45, 70, 90, 50, 60, 65, 65, 80, 85, 120, 160, 3, 10, 25, 55};
+    0, 0, 1, 2, 12, 15, 20, 30, 40, 50, 60, 45, 70, 90, 50, 60, 65, 65, 80, 85, 120, 160, 3, 10, 25, 55,
+    200, 220, 220, 400};
 
 /* 按由易到难的固定顺序找第一个命中的技巧；只尝试层级 ≤ max_tier 的 */
 static int find_hint(const St *s, Hint *h, int max_tier) {
@@ -1183,6 +1552,9 @@ static int find_hint(const St *s, Hint *h, int max_tier) {
   if (max_tier < 5) return 0;
   if (t_chain(s, h, CH_ALL)) return 1;
   if (t_forcing(s, h)) return 1;
+  if (max_tier < 6) return 0;
+  if (t_net(s, h, 0)) return 1;
+  if (t_net(s, h, 1)) return 1;
   return 0;
 }
 
@@ -1537,7 +1909,7 @@ int32_t sdk_grade(int32_t variant, const uint8_t *layout, const uint8_t *grid, i
   topo_build(&t, variant, layout);
   if (info) memset(info, 0, sizeof(int32_t) * (3 + SDK_T_COUNT));
   if (count_solutions(&t, grid, 2, 0) != 1) return -1;
-  return grade_grid(&t, grid, 5, info);
+  return grade_grid(&t, grid, SDK_LEVEL_MAX, info);
 }
 
 int32_t sdk_make(int32_t family, uint64_t number, uint8_t *puzzle, uint8_t *solution,
@@ -1553,7 +1925,7 @@ int32_t sdk_find(int32_t family, int32_t level, uint64_t start, int32_t max_trie
   uint64_t mask = ((uint64_t)1 << SDK_NUMBER_BITS) - 1, best = start & mask;
   int i, c, bestdiff = 99, got = 0, need = 0;
   Topo t;
-  if (family < 0 || family >= SDK_VARIANT_COUNT || level < 1 || level > 5) return -1;
+  if (family < 0 || family >= SDK_VARIANT_COUNT || level < 1 || level > SDK_LEVEL_MAX) return -1;
   /* 入门、初级希望题面松一些 */
   if (family != SDK_KILLER) need = level == 1 ? kFloor[family][1] - 4 : level == 2 ? kFloor[family][1] - 8 : 0;
   for (i = 0; i < max_tries && bestdiff; i++) {
@@ -1572,7 +1944,7 @@ int32_t sdk_find(int32_t family, int32_t level, uint64_t start, int32_t max_trie
   }
   *number = best;
   make_puzzle(family, best, &t, puzzle, solution, layout);
-  got = grade_grid(&t, puzzle, 5, info);
+  got = grade_grid(&t, puzzle, SDK_LEVEL_MAX, info);
   return got;
 }
 
@@ -1588,8 +1960,12 @@ int32_t sdk_hint(int32_t variant, const uint8_t *layout, const uint8_t *grid,
     s.g[c] = grid[c];
     s.c[c] = (uint16_t)(grid[c] ? 0 : (cand[c] & ALL));
   }
-  if (!find_hint(&s, &h, 5)) return 0;
-  if (cap < 7 + 2 * h.ne + 2 * h.nc + h.nh + 3 * h.nk) return 0;
+  if (!find_hint(&s, &h, SDK_LEVEL_MAX)) return 0;
+  {
+    int need = 8 + 2 * h.ne + 2 * h.nc + h.nh + 3 * h.nk;
+    for (i = 0; i < h.nb; i++) need += 4 + 4 * h.bn[i];
+    if (cap < need) return 0;
+  }
   out[n++] = h.tech;
   out[n++] = h.cell;
   out[n++] = h.digit;
@@ -1597,6 +1973,7 @@ int32_t sdk_hint(int32_t variant, const uint8_t *layout, const uint8_t *grid,
   out[n++] = h.nc;
   out[n++] = h.nh;
   out[n++] = h.nk;
+  out[n++] = h.nb;
   for (i = 0; i < h.ne; i++) {
     out[n++] = h.ec[i];
     out[n++] = h.em[i];
@@ -1610,6 +1987,19 @@ int32_t sdk_hint(int32_t variant, const uint8_t *layout, const uint8_t *grid,
     out[n++] = h.kc[i];
     out[n++] = h.kd[i];
     out[n++] = h.ko[i];
+  }
+  for (i = 0; i < h.nb; i++) {
+    int k;
+    out[n++] = h.bc[i];
+    out[n++] = h.bd[i];
+    out[n++] = h.bdead[i];
+    out[n++] = h.bn[i];
+    for (k = 0; k < h.bn[i]; k++) {
+      out[n++] = h.ec_[i][k];
+      out[n++] = h.ed_[i][k];
+      out[n++] = h.ek_[i][k];
+      out[n++] = h.er_[i][k];
+    }
   }
   return n;
 }

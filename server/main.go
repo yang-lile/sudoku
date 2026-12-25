@@ -79,7 +79,7 @@ func dailySeeds(now time.Time) (string, []DailySeed) {
 		p := makePuzzle(family, n)
 		out = append(out, DailySeed{encodeSerial(family, n), family, p.grade().Level})
 	}
-	for lv := 1; lv <= 5; lv++ {
+	for lv := 1; lv <= levelMax; lv++ {
 		add(familyClassic, lv, uint64(lv))
 	}
 	ordinal := int(d.Unix()+8*3600) / 86400

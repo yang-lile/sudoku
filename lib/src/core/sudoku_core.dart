@@ -9,9 +9,18 @@ import 'package:ffi/ffi.dart';
 import 'bindings.dart';
 
 /// 与 sudoku_core.h 保持一致
-const int kTechniqueCount = 26;
+const int kTechniqueCount = 30;
 const int kMaxHouses = 32;
-const int kHintCap = 1024;
+const int kHintCap = 4096;
+
+/// 最高难度（大师：需要网推理）；0 为超纲
+const int kLevelMax = 6;
+
+/// 网推理技巧的编号范围
+const int kNetContradiction = 26;
+const int kCellNet = 27;
+const int kUnitNet = 28;
+const int kDeepNet = 29;
 const int kLayoutSize = 162;
 const int kNumberBits = 35;
 const int kSerialCap = 16;
@@ -82,7 +91,7 @@ class GeneratedPuzzle {
   final String serial;
   final Rules rules;
 
-  /// 算法评估出的难度 1..5；0 表示现有技巧解不完
+  /// 算法评估出的难度 1..6；0 表示连网推理也解不完
   final int level;
   final Uint8List puzzle;
   final Uint8List solution;
@@ -98,6 +107,50 @@ class ChainNode {
   final bool on;
 }
 
+/// 网推理分支里的一步
+enum NetEventKind {
+  /// 假设格 = 数字
+  assume,
+
+  /// 格里只剩这个候选数
+  naked,
+
+  /// 数字在区域里只剩这个位置
+  hidden,
+
+  /// 再假设格 = 数字会推出矛盾，所以格 ≠ 数字（嵌套网）
+  sub,
+
+  /// 矛盾：格没有候选数
+  empty,
+
+  /// 矛盾：数字在区域里没有位置
+  noPlace,
+}
+
+class NetEvent {
+  const NetEvent(this.kind, this.cell, this.digit, this.house);
+  final NetEventKind kind;
+
+  /// noPlace 时为 -1
+  final int cell;
+  final int digit;
+
+  /// hidden / noPlace 涉及的区域，否则为 -1
+  final int house;
+}
+
+/// 网的一个分支：从一个假设出发，只列出推出结论所必需的推理
+class NetBranch {
+  const NetBranch(this.cell, this.digit, this.dead, this.events);
+  final int cell;
+  final int digit;
+
+  /// 这个分支推出了矛盾
+  final bool dead;
+  final List<NetEvent> events;
+}
+
 /// 一步提示
 class SudokuHint {
   const SudokuHint({
@@ -108,6 +161,7 @@ class SudokuHint {
     required this.causes,
     required this.houses,
     required this.chains,
+    this.branches = const [],
   });
 
   final int technique;
@@ -125,6 +179,9 @@ class SudokuHint {
 
   /// 链（强制链有两段）
   final List<List<ChainNode>> chains;
+
+  /// 网推理的各个分支
+  final List<NetBranch> branches;
 
   bool get isPlacement => cell >= 0;
 }
@@ -284,8 +341,8 @@ class SudokuCore {
         kHintCap,
       );
       if (n == 0) return null;
-      final ne = out[3], nc = out[4], nh = out[5], nk = out[6];
-      var p = 7;
+      final ne = out[3], nc = out[4], nh = out[5], nk = out[6], nb = out[7];
+      var p = 8;
       final elim = <int, int>{};
       for (var i = 0; i < ne; i++, p += 2) {
         elim[out[p]] = out[p + 1];
@@ -307,6 +364,24 @@ class SudokuCore {
         }
       }
       if (cur.isNotEmpty) chains.add(cur);
+      final branches = <NetBranch>[];
+      for (var b = 0; b < nb; b++) {
+        final cell = out[p], digit = out[p + 1], dead = out[p + 2] != 0;
+        final n = out[p + 3];
+        p += 4;
+        final events = <NetEvent>[];
+        for (var i = 0; i < n; i++, p += 4) {
+          events.add(
+            NetEvent(
+              NetEventKind.values[out[p + 2]],
+              out[p],
+              out[p + 1],
+              out[p + 3],
+            ),
+          );
+        }
+        branches.add(NetBranch(cell, digit, dead, events));
+      }
       return SudokuHint(
         technique: out[0],
         cell: out[1],
@@ -315,7 +390,32 @@ class SudokuCore {
         causes: causes,
         houses: hs,
         chains: chains,
+        branches: branches,
       );
     });
+  }
+
+  /// 从题面开始连续应用 steps 步提示，返回此时的盘面和候选数。
+  /// 用于技巧示例：引擎是确定的，同一道题每次都会走到同一个局面。
+  static ({Uint8List grid, Uint16List cand})? replay(
+    Rules rules,
+    Uint8List puzzle,
+    int steps,
+  ) {
+    final grid = Uint8List.fromList(puzzle);
+    var cand = autoCandidates(rules, grid);
+    for (var i = 0; i < steps; i++) {
+      final h = hint(rules, grid, cand);
+      if (h == null) return null;
+      h.eliminations.forEach((c, m) => cand[c] &= ~m);
+      if (h.isPlacement) {
+        grid[h.cell] = h.digit;
+        final auto = autoCandidates(rules, grid);
+        for (var c = 0; c < 81; c++) {
+          cand[c] &= auto[c];
+        }
+      }
+    }
+    return (grid: grid, cand: cand);
   }
 }

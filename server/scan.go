@@ -17,10 +17,10 @@ import (
 type Stats struct {
 	GenVersion   int `json:"genVersion"`
 	GradeVersion int `json:"gradeVersion"`
-	// 标准数独：已扫描的编号为 [0, Scanned)。Levels 下标 0 是"超纲"，1..5 为入门到专家
+	// 标准数独：已扫描的编号为 [0, Scanned)。Levels 下标 0 是"超纲"，1..6 为入门到大师
 	Scanned  uint64            `json:"scanned"`
-	Levels   [6]uint64         `json:"levels"`
-	ByGivens [82][6]uint64     `json:"byGivens"`
+	Levels   [7]uint64         `json:"levels"`
+	ByGivens [82][7]uint64     `json:"byGivens"`
 	Hardest  [techCount]uint64 `json:"hardest"`
 	Used     [techCount]uint64 `json:"used"`
 	// 随机摆放，与标准数独同步推进。下标依次为 无解、唯一解、2..100 个解、更多
@@ -48,7 +48,7 @@ type Scanner struct {
 	mu      sync.Mutex
 	path    string
 	stats   Stats
-	latest  [6][]Scanned // 每个等级最近发布的种子
+	latest  [7][]Scanned // 每个等级最近发布的种子
 	recent  []Scanned
 	random  []RandomScanned
 	workers int

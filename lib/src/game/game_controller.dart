@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/sudoku_core.dart';
 import '../data/store.dart';
+import 'explain.dart';
 import 'game_data.dart';
 
 class _Snapshot {
@@ -129,8 +130,32 @@ class GameController extends ChangeNotifier {
 
   void _clearTransient() {
     hint = null;
+    steps = const [];
+    stepIndex = 0;
     flagged = {};
   }
+
+  /// 当前提示的讲解步骤（最后一步是结论）
+  List<ExplainStep> steps = const [];
+  int stepIndex = 0;
+  ExplainStep? get step => steps.isEmpty ? null : steps[stepIndex];
+
+  void _setHint(SudokuHint h) {
+    hint = h;
+    steps = explainHint(h, game.rules, game.grid, game.cand);
+    stepIndex = 0;
+  }
+
+  /// 在讲解里前进 / 后退；越界时停在两端
+  void moveStep(int delta) {
+    if (steps.isEmpty) return;
+    final i = (stepIndex + delta).clamp(0, steps.length - 1);
+    if (i == stepIndex) return;
+    stepIndex = i;
+    notifyListeners();
+  }
+
+  void jumpToConclusion() => moveStep(steps.length);
 
   // ── 选择与输入 ──────────────────────────────────────────
 
@@ -317,7 +342,7 @@ class GameController extends ChangeNotifier {
       if (h != null && !_sound(h)) h = null;
     }
     if (h != null) {
-      hint = h;
+      _setHint(h);
       if (h.isPlacement) selected = h.cell;
       _changed();
       return HintOutcome.found;
@@ -327,14 +352,16 @@ class GameController extends ChangeNotifier {
         ? selected
         : game.grid.indexOf(0);
     if (cell < 0) cell = 0;
-    hint = SudokuHint(
-      technique: 0,
-      cell: cell,
-      digit: game.solution[cell],
-      eliminations: const {},
-      causes: const {},
-      houses: const [],
-      chains: const [],
+    _setHint(
+      SudokuHint(
+        technique: 0,
+        cell: cell,
+        digit: game.solution[cell],
+        eliminations: const {},
+        causes: const {},
+        houses: const [],
+        chains: const [],
+      ),
     );
     selected = cell;
     _changed();
@@ -357,7 +384,7 @@ class GameController extends ChangeNotifier {
     h.eliminations.forEach((cell, mask) => game.cand[cell] &= ~mask);
     if (h.isPlacement) _place(h.cell, h.digit);
     game.hintsUsed++;
-    hint = null;
+    _clearTransient();
     _changed();
     _checkFinished();
   }

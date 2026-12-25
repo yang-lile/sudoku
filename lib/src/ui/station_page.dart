@@ -10,7 +10,7 @@ import 'new_game.dart';
 import 'settings_page.dart';
 
 /// 由易到难；超纲（0）放最后
-const List<int> _levelOrder = [1, 2, 3, 4, 5, 0];
+const List<int> _levelOrder = [1, 2, 3, 4, 5, 6, 0];
 const List<String> _kindNames = ['无解', '唯一解', '2–100 个解', '超过 100 个解'];
 
 String _count(int n) =>
@@ -163,7 +163,8 @@ class StationView extends StatelessWidget {
             0xFF1757AC,
             0xFF2370CD,
             0xFF338CED,
-            0xFF84B9F3,
+            0xFF6AABF1,
+            0xFF9DC8F7,
             0xFFCCE3FD,
             0xFF8A8A8A,
           ]
@@ -172,10 +173,11 @@ class StationView extends StatelessWidget {
             0xFF519CED,
             0xFF257DE0,
             0xFF1B64BE,
-            0xFF0E3D7E,
+            0xFF0F4A96,
+            0xFF0B2F63,
             0xFF8A8A8A,
           ];
-    Color levelColor(int l) => Color(ramp[(l + 5) % 6]);
+    Color levelColor(int l) => Color(ramp[(l + 6) % 7]);
     final cat = dark
         ? const [Color(0xFF338CED), Color(0xFFE76624), Color(0xFF00A888)]
         : const [Color(0xFF257DE0), Color(0xFFF47230), Color(0xFF00B894)];
@@ -279,7 +281,7 @@ class StationView extends StatelessWidget {
                 ],
               ),
             ]),
-            card('标准数独的难度分布', '超纲指现有技巧解不完，需要试探', [
+            card('标准数独的难度分布', '大师需要网推理；超纲指连网推理也解不完', [
               for (final l in _levelOrder)
                 bar(
                   kLevelNames[l],

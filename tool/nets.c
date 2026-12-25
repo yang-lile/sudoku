@@ -152,8 +152,8 @@ static int solve(S *s, int depth, int *net_steps) {
     int left = 0;
     for (i = 0; i < 81; i++) left += !s->g[i];
     if (!left) return 1;
-    if (sdk_hint(0, 0, s->g, s->c, out, SDK_HINT_CAP)) {
-      for (k = 0; k < out[3]; k++) s->c[out[7 + 2 * k]] &= (uint16_t)~out[8 + 2 * k];
+    if (sdk_hint(0, 0, s->g, s->c, out, SDK_HINT_CAP) && out[0] < SDK_T_NET_CONTRA) {
+      for (k = 0; k < out[3]; k++) s->c[out[8 + 2 * k]] &= (uint16_t)~out[9 + 2 * k];
       if (out[1] >= 0) {
         s->g[out[1]] = (uint8_t)out[2];
         sdk_auto_candidates(0, 0, s->g, a);

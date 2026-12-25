@@ -6,6 +6,8 @@ import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart' show kDebugMode;
 
+import '../core/sudoku_core.dart';
+
 /// 构建时用 --dart-define=SUDOKU_SERVER=https://... 指定；调试版默认连本机
 const String kDefaultServer = String.fromEnvironment(
   'SUDOKU_SERVER',
@@ -51,8 +53,8 @@ class StationSummary {
       total = j['total'] as int,
       rate = (j['rate'] as num).toDouble(),
       date = j['date'] as String,
-      levels = _ints(_stats(j)['levels']),
-      byGivens = _table(_stats(j)['byGivens']),
+      levels = _pad(_ints(_stats(j)['levels'])),
+      byGivens = [for (final r in _table(_stats(j)['byGivens'])) _pad(r)],
       hardest = _ints(_stats(j)['hardest']),
       kinds = _ints(_stats(j)['kinds']),
       byClues = _table(_stats(j)['byClues']),
@@ -73,7 +75,7 @@ class StationSummary {
   final double rate;
   final String date;
 
-  /// 下标 0 为超纲，1..5 为入门到专家
+  /// 下标 0 为超纲，1..6 为入门到大师
   final List<int> levels;
   final List<List<int>> byGivens;
   final List<int> hardest;
@@ -88,6 +90,11 @@ class StationSummary {
   static Map<String, dynamic> _stats(Map<String, dynamic> j) =>
       j['stats'] as Map<String, dynamic>;
   static List<int> _ints(Object? v) => (v! as List).cast<int>();
+
+  /// 补齐到 kLevelMax + 1 个等级（旧版服务端只有 6 个）
+  static List<int> _pad(List<int> v) => [
+    for (var i = 0; i <= kLevelMax; i++) i < v.length ? v[i] : 0,
+  ];
   static List<List<int>> _table(Object? v) => [
     for (final r in v! as List) _ints(r),
   ];

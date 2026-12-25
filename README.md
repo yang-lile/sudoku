@@ -3,8 +3,9 @@
 C 语言算法核心 + Flutter（Material Design 3）界面，支持 Android、iOS、macOS、Windows、Linux。
 
 - **序列号**：形如 `C1-0000-03V7`，一个序列号固定对应一道题，在任何设备上结果相同。没有内置题库。
-- **难度**由解题引擎评估：解完整道题必须用到的最难技巧决定等级。
-- **提示**有 25 种技巧，包含 X-Chain、XY 链、AIC、强制链，链会画在盘面上。
+- **难度**由解题引擎评估：解完整道题必须用到的最难技巧决定等级。共 6 级：入门、初级、中级、高级、专家、大师（需要网推理）；连网推理也推不完的记为“超纲”。
+- **提示**有 29 种技巧，包含 X-Chain、XY 链、AIC、强制链和四种网推理（矛盾网、格网、区域网、嵌套网）。每次提示都按“条件 → 结论”分步讲解，盘面上逐步画出用到的区域、候选数、链和网的每个分支。
+- **技巧示例**：帮助页里每种技巧都能“看例子”，回放到一道真题里用得上它的那一步再逐步讲解。示例由 `tool/examples.c` 生成，改了出题或技巧引擎后要重新生成（测试会提示）。
 - **玩法**：标准，以及对角线、窗口、中心点、星形、百分号、锯齿、杀手 7 种拓展。
 - **种子站**（`server/`）：扫描编号空间，用网页和 App 实时公布分布，并登记解题署名。
 
@@ -30,6 +31,7 @@ R 是随机摆放的盘面，不保证有解，只用于统计。
 | `server/` | 种子站（Go），见 [server/README.md](server/README.md) |
 | `tool/explain.c` | 打印一道题的完整推导过程（含每条链） |
 | `tool/nets.c` | 实验：把链组合成网（假设 + 传播），统计能解开多少超纲题 |
+| `tool/examples.c` | 为每种技巧找示例局面，生成 `lib/src/data/examples.dart` |
 | `tool/core_test.c` | C 核心的批量自测（命中率、耗时、正确性） |
 
 ## 运行
@@ -40,7 +42,10 @@ fvm flutter test                  # 单元与界面测试
 fvm flutter test integration_test -d <设备 id>
 
 # C 核心自测，参数为每个玩法每个难度的题数
-cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test && build/core_test 100
+cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test && build/core_test 100        # 加第二个参数（如 quick）跳过较慢的按难度查找
+
+# 重新生成技巧示例（约 1 分钟）
+cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/examples.c -o build/examples && build/examples > lib/src/data/examples.dart
 
 # 正式打包时指定种子站地址（调试版默认连 http://localhost:8787，也可在设置里改）
 fvm flutter build apk --dart-define=SUDOKU_SERVER=https://你的域名

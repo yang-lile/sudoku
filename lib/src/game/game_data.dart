@@ -31,7 +31,7 @@ class GameData {
   final Rules rules;
   int get variant => rules.variant;
 
-  /// 1..5；0 表示超纲（现有技巧解不完）
+  /// 1..6；0 表示超纲（连网推理也解不完）
   final int level;
 
   /// 题面（0 为空）
@@ -95,7 +95,7 @@ class GameData {
         (layout is! List || layout.length != kLayoutSize)) {
       return null;
     }
-    if (level is! int || level < 0 || level > 5) return null;
+    if (level is! int || level < 0 || level > kLevelMax) return null;
     return GameData(
       serial: serial,
       rules: Rules(

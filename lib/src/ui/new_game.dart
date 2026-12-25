@@ -17,8 +17,8 @@ Future<void> startNewGame(
 }) => _start(
   context,
   store,
-  // 超纲题只能通过序列号进入，"换一题"时改出专家题
-  () => SudokuCore.find(variant, level == 0 ? 5 : level),
+  // 超纲题只能通过序列号进入，"换一题"时改出大师题
+  () => SudokuCore.find(variant, level == 0 ? kLevelMax : level),
   wantLevel: level,
   replace: replace,
   onReady: () {

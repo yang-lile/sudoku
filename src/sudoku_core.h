@@ -44,7 +44,8 @@ enum { SDK_FAMILY_RANDOM = 8, SDK_FAMILY_COUNT = 9 };
  * 结果的代码（随机数、回溯顺序、挖空规则）都必须加 1。 */
 #define SDK_GEN_VERSION 1
 /* 定级引擎版本。改动技巧、层级或顺序会让统计口径变化，需要加 1。 */
-#define SDK_GRADE_VERSION 1
+#define SDK_GRADE_VERSION 2
+#define SDK_LEVEL_MAX 6 /* 难度 1..6：入门、初级、中级、高级、专家、大师（需要网推理）；0 为超纲 */
 
 #define SDK_NUMBER_BITS 35 /* 编号范围 0 .. 2^35-1（约 343 亿） */
 #define SDK_SERIAL_CAP 16  /* 序列号字符串缓冲区，形如 C1-0000-03V7 */
@@ -83,11 +84,25 @@ enum {
   SDK_T_RULE45 = 23,      /* 45 法则：只剩一格 */
   SDK_T_CAGE_PERM = 24,   /* 笼子排列：逐个排列验证 */
   SDK_T_VIRTUAL_CAGE = 25, /* 虚拟笼子：45 法则剩下多格 */
-  SDK_T_COUNT = 26
+  SDK_T_NET_CONTRA = 26,  /* 矛盾网：假设为真推出矛盾 */
+  SDK_T_CELL_NET = 27,    /* 格网：一格的每个候选数分别假设，取共同结论 */
+  SDK_T_UNIT_NET = 28,    /* 区域网：一个数字在区域内的每个位置分别假设 */
+  SDK_T_DEEP_NET = 29,    /* 嵌套网：分支内部还要再做一层矛盾检验 */
+  SDK_T_COUNT = 30
 };
 
 #define SDK_MAX_HOUSES 32
-#define SDK_HINT_CAP 1024 /* sdk_hint 输出缓冲区建议容量（int32 个数） */
+#define SDK_HINT_CAP 4096 /* sdk_hint 输出缓冲区建议容量（int32 个数） */
+
+/* 网推理分支里的事件类型（sdk_hint 输出） */
+enum {
+  SDK_EV_ASSUME = 0,   /* 假设 格=数字 */
+  SDK_EV_NAKED = 1,    /* 格里只剩这个候选数 */
+  SDK_EV_HIDDEN = 2,   /* 数字在区域 ref 里只剩这个位置 */
+  SDK_EV_SUB = 3,      /* 再假设 格=数字 会推出矛盾，所以 格≠数字 */
+  SDK_EV_EMPTY = 4,    /* 矛盾：格没有候选数 */
+  SDK_EV_NOPLACE = 5   /* 矛盾：数字在区域 ref 里没有位置（格为 -1） */
+};
 
 /* 返回该变体的区域数；houses 输出 n*9 个格号（前 27 个依次是 9 行、9 列、9 宫，
  * 之后是额外区域）。houses 需至少 SDK_MAX_HOUSES*9 字节。 */
@@ -107,7 +122,7 @@ SDK_API int32_t sdk_conflicts(int32_t variant, const uint8_t *layout,
 SDK_API void sdk_auto_candidates(int32_t variant, const uint8_t *layout,
                                  const uint8_t *grid, uint16_t *cand);
 
-/* 评估难度。返回 1..5（入门..专家）；0 = 现有技巧解不完；-1 = 无解或多解。
+/* 评估难度。返回 1..6（入门..大师）；0 = 连网推理也解不完；-1 = 无解或多解。
  * info 非空时写入：[0] 难度分 [1] 用到的最难技巧 [2] 步数
  * [3..3+SDK_T_COUNT) 各技巧使用次数。info 至少 3+SDK_T_COUNT 个 int32。 */
 SDK_API int32_t sdk_grade(int32_t variant, const uint8_t *layout,
@@ -119,7 +134,7 @@ SDK_API int32_t sdk_grade(int32_t variant, const uint8_t *layout,
 SDK_API int32_t sdk_make(int32_t family, uint64_t number, uint8_t *puzzle,
                          uint8_t *solution, uint8_t *layout);
 
-/* 从编号 start 开始逐个查找难度为 level（1..5）的题，最多试 max_tries 个。
+/* 从编号 start 开始逐个查找难度为 level（1..SDK_LEVEL_MAX）的题，最多试 max_tries 个。
  * 入门、初级还会要求提示数不要太少。返回实际难度；没找到时返回试过的题里
  * 难度最接近的。*number 写入编号，info 同 sdk_grade（允许为空）。 */
 SDK_API int32_t sdk_find(int32_t family, int32_t level, uint64_t start,
@@ -137,8 +152,11 @@ SDK_API int32_t sdk_serial_decode(const char *text, int32_t *family, uint64_t *n
  * 返回写入 out 的 int32 个数，0 表示没有找到。布局：
  *   [0] 技巧编号  [1] 填数格(-1 表示无)  [2] 填入的数字
  *   [3] ne 删减条数  [4] nc 依据格条数  [5] nh 相关区域数  [6] nk 链节点数
+ *   [7] nb 网的分支数
  *   之后依次：ne×(格号, 要删的候选位图)、nc×(格号, 相关候选位图)、
- *   nh×区域号、nk×(格号, 数字, 真1/假0)；链中 (-1,0,0) 为两段的分隔。 */
+ *   nh×区域号、nk×(格号, 数字, 真1/假0)；链中 (-1,0,0) 为两段的分隔；
+ *   nb×分支：(假设格, 假设数字, 是否矛盾, 事件数 n) + n×(格, 数字, SDK_EV_*, 区域)。
+ *   分支只列出推出结论所必需的事件，按发生顺序排列，最后一个就是结论或矛盾。 */
 SDK_API int32_t sdk_hint(int32_t variant, const uint8_t *layout,
                          const uint8_t *grid, const uint16_t *cand, int32_t *out, int32_t cap);
 

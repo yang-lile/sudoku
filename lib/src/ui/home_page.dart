@@ -167,7 +167,7 @@ class _HomePageState extends State<HomePage> {
                     SegmentedButton<int>(
                       showSelectedIcon: false,
                       segments: [
-                        for (var l = 1; l <= 5; l++)
+                        for (var l = 1; l <= kLevelMax; l++)
                           ButtonSegment(
                             value: l,
                             label: Text(kLevelNames[l], softWrap: false),

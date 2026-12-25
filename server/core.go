@@ -20,6 +20,7 @@ const (
 	techCount     = C.SDK_T_COUNT
 	genVersion    = C.SDK_GEN_VERSION
 	gradeVersion  = C.SDK_GRADE_VERSION
+	levelMax      = int(C.SDK_LEVEL_MAX)
 	numberBits    = C.SDK_NUMBER_BITS
 	numberMask    = uint64(1)<<numberBits - 1
 	solutionCap   = C.SDK_SOLUTION_CAP
@@ -60,7 +61,7 @@ func (p *Puzzle) givens() int {
 	return n
 }
 
-// Grade 是解题引擎的评估结果。Level：1..5，0 表示现有技巧解不完，-1 表示不是唯一解。
+// Grade 是解题引擎的评估结果。Level：1..6，0 表示连网推理也解不完，-1 表示不是唯一解。
 type Grade struct {
 	Level, Score, Hardest int
 	Used                  [techCount]bool

@@ -95,9 +95,9 @@ class _GamePageState extends State<GamePage> {
     } else if (k == LogicalKeyboardKey.arrowDown) {
       c.moveSelection(1, 0);
     } else if (k == LogicalKeyboardKey.arrowLeft) {
-      c.moveSelection(0, -1);
+      c.hint != null ? c.moveStep(-1) : c.moveSelection(0, -1);
     } else if (k == LogicalKeyboardKey.arrowRight) {
-      c.moveSelection(0, 1);
+      c.hint != null ? c.moveStep(1) : c.moveSelection(0, 1);
     } else if (k == LogicalKeyboardKey.backspace ||
         k == LogicalKeyboardKey.delete ||
         k == LogicalKeyboardKey.digit0 ||
@@ -493,11 +493,7 @@ class _GamePageState extends State<GamePage> {
                           : null,
                       conflicts: c.conflicts,
                       wrong: wrong,
-                      hint: c.hint,
-                      hintHouses: [
-                        for (final h in c.hint?.houses ?? const <int>[])
-                          c.houses[h],
-                      ],
+                      step: c.step,
                       highlightSame: store.highlightSame,
                     ),
                   ),
@@ -697,6 +693,8 @@ class _GamePageState extends State<GamePage> {
         FilledButton.tonal(onPressed: c.dismissHint, child: const Text('知道了')),
       ];
     } else {
+      final step = c.step!;
+      final n = c.steps.length, i = c.stepIndex;
       body = [
         Row(
           children: [
@@ -708,18 +706,34 @@ class _GamePageState extends State<GamePage> {
                 style: text.titleMedium,
               ),
             ),
+            Text(
+              step.conclusion ? '结论' : '第 ${i + 1} / ${n - 1} 步',
+              style: text.labelMedium?.copyWith(color: scheme.onSurfaceVariant),
+            ),
           ],
         ),
-        const SizedBox(height: 4),
+        const SizedBox(height: 6),
+        if (n > 1)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: LinearProgressIndicator(
+              value: (i + 1) / n,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
         Text(
-          hintConclusion(h),
-          style: text.bodyLarge?.copyWith(color: scheme.tertiary),
+          step.text,
+          style: text.bodyLarge?.copyWith(
+            color: step.conclusion ? scheme.tertiary : null,
+          ),
         ),
-        const SizedBox(height: 4),
-        Text(
-          kTechniqueHelp[h.technique],
-          style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
-        ),
+        if (i == 0) ...[
+          const SizedBox(height: 6),
+          Text(
+            kTechniqueHelp[h.technique],
+            style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+          ),
+        ],
         if (c.hintFilledNotes)
           Padding(
             padding: const EdgeInsets.only(top: 4),
@@ -729,9 +743,28 @@ class _GamePageState extends State<GamePage> {
             ),
           ),
       ];
+      final atEnd = c.stepIndex == c.steps.length - 1;
       actions = [
+        IconButton(
+          tooltip: '上一步',
+          visualDensity: VisualDensity.compact,
+          onPressed: c.stepIndex > 0 ? () => c.moveStep(-1) : null,
+          icon: const Icon(Icons.chevron_left_rounded),
+        ),
+        IconButton(
+          tooltip: '下一步',
+          visualDensity: VisualDensity.compact,
+          onPressed: atEnd ? null : () => c.moveStep(1),
+          icon: const Icon(Icons.chevron_right_rounded),
+        ),
+        IconButton(
+          tooltip: '看结论',
+          visualDensity: VisualDensity.compact,
+          onPressed: atEnd ? null : c.jumpToConclusion,
+          icon: const Icon(Icons.last_page_rounded),
+        ),
+        const Spacer(),
         TextButton(onPressed: c.dismissHint, child: const Text('忽略')),
-        const SizedBox(width: 8),
         FilledButton(onPressed: c.applyHint, child: const Text('应用')),
       ];
     }
