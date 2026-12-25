@@ -1,0 +1,95 @@
+import 'package:material_ui/material_ui.dart';
+
+import '../data/labels.dart';
+
+class HelpPage extends StatelessWidget {
+  const HelpPage({super.key});
+
+  /// 每个难度新增的技巧（技巧编号见 sudoku_core.h）
+  static const List<List<int>> _tiers = [
+    [],
+    [2, 3],
+    [4, 5, 6],
+    [7, 8, 11, 14, 9, 10],
+    [15, 12, 16, 17, 18, 19, 13],
+    [20, 21],
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final text = Theme.of(context).textTheme;
+    final scheme = Theme.of(context).colorScheme;
+    Widget section(String s) => Padding(
+      padding: const EdgeInsets.fromLTRB(16, 20, 16, 4),
+      child: Text(s, style: text.titleSmall?.copyWith(color: scheme.primary)),
+    );
+    return Scaffold(
+      appBar: AppBar(title: const Text('玩法与技巧')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 640),
+            child: ListView(
+              padding: const EdgeInsets.only(bottom: 24),
+              children: [
+                section('操作'),
+                const ListTile(
+                  leading: Icon(Icons.touch_app_outlined),
+                  title: Text('先选格、再点数字'),
+                  subtitle: Text('数字下方的小字是这个数字还剩几个没填。'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.lock_outline_rounded),
+                  title: Text('长按数字可以锁定'),
+                  subtitle: Text('锁定后点哪个格就填哪个格，适合连续填同一个数字。再点一次解除。'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.edit_outlined),
+                  title: Text('笔记'),
+                  subtitle: Text('打开后点数字是记候选数。菜单里可以一键填充全部候选数。'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.lightbulb_outline_rounded),
+                  title: Text('提示'),
+                  subtitle: Text('找出当前最简单的一步，并在盘面上标出依据（强调色）和结论（红色为可删去的候选数）。'),
+                ),
+                const ListTile(
+                  leading: Icon(Icons.keyboard_outlined),
+                  title: Text('键盘'),
+                  subtitle: Text(
+                    '方向键移动，1–9 填数，退格擦除，N 笔记，H 提示，空格暂停，Ctrl/⌘+Z 撤销。',
+                  ),
+                ),
+                section('玩法'),
+                for (var v = 0; v < kVariantNames.length; v++)
+                  ListTile(
+                    title: Text('${kVariantNames[v]}数独'),
+                    subtitle: Text(kVariantRules[v]),
+                  ),
+                section('难度是怎么定的'),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Text(
+                    '每道题都是现场生成的，并保证只有一个解。生成后由解题引擎像人一样从最简单的技巧开始尝试，'
+                    '解完整道题所必须用到的最难技巧决定了难度。',
+                    style: text.bodyMedium,
+                  ),
+                ),
+                for (var l = 1; l <= 5; l++) ...[
+                  section('${kLevelNames[l]}：${kLevelHints[l]}'),
+                  for (final t in _tiers[l])
+                    ExpansionTile(
+                      title: Text(kTechniqueNames[t]),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                      expandedAlignment: Alignment.centerLeft,
+                      children: [Text(kTechniqueHelp[t])],
+                    ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}

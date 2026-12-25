@@ -1,0 +1,739 @@
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+import '../data/labels.dart';
+import '../data/store.dart';
+import '../game/game_controller.dart';
+import '../game/game_data.dart';
+import 'board.dart';
+import 'new_game.dart';
+
+class GamePage extends StatefulWidget {
+  const GamePage({super.key, required this.store, required this.game});
+
+  final AppStore store;
+  final GameData game;
+
+  @override
+  State<GamePage> createState() => _GamePageState();
+}
+
+class _GamePageState extends State<GamePage> {
+  late final GameController c;
+  late final AppLifecycleListener _lifecycle;
+  final FocusNode _focus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    c = GameController(widget.store, widget.game)..onFinished = _showFinished;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (s) {
+        if (s == AppLifecycleState.paused || s == AppLifecycleState.hidden) {
+          c.setPaused(true);
+        }
+      },
+    );
+  }
+
+  @override
+  void dispose() {
+    _lifecycle.dispose();
+    _focus.dispose();
+    c.dispose();
+    super.dispose();
+  }
+
+  // ── 键盘 ───────────────────────────────────────────────
+
+  static final _digitKeys = [
+    LogicalKeyboardKey.digit1,
+    LogicalKeyboardKey.digit2,
+    LogicalKeyboardKey.digit3,
+    LogicalKeyboardKey.digit4,
+    LogicalKeyboardKey.digit5,
+    LogicalKeyboardKey.digit6,
+    LogicalKeyboardKey.digit7,
+    LogicalKeyboardKey.digit8,
+    LogicalKeyboardKey.digit9,
+  ];
+  static final _numpadKeys = [
+    LogicalKeyboardKey.numpad1,
+    LogicalKeyboardKey.numpad2,
+    LogicalKeyboardKey.numpad3,
+    LogicalKeyboardKey.numpad4,
+    LogicalKeyboardKey.numpad5,
+    LogicalKeyboardKey.numpad6,
+    LogicalKeyboardKey.numpad7,
+    LogicalKeyboardKey.numpad8,
+    LogicalKeyboardKey.numpad9,
+  ];
+
+  KeyEventResult _onKey(FocusNode node, KeyEvent e) {
+    if (e is KeyUpEvent) return KeyEventResult.ignored;
+    final k = e.logicalKey;
+    final kb = HardwareKeyboard.instance;
+    final mod = kb.isControlPressed || kb.isMetaPressed;
+    if (mod) {
+      if (k == LogicalKeyboardKey.keyZ) {
+        kb.isShiftPressed ? c.redo() : c.undo();
+        return KeyEventResult.handled;
+      }
+      if (k == LogicalKeyboardKey.keyY) {
+        c.redo();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    var d = _digitKeys.indexOf(k);
+    if (d < 0) d = _numpadKeys.indexOf(k);
+    if (d >= 0) {
+      c.enterDigit(d + 1);
+    } else if (k == LogicalKeyboardKey.arrowUp) {
+      c.moveSelection(-1, 0);
+    } else if (k == LogicalKeyboardKey.arrowDown) {
+      c.moveSelection(1, 0);
+    } else if (k == LogicalKeyboardKey.arrowLeft) {
+      c.moveSelection(0, -1);
+    } else if (k == LogicalKeyboardKey.arrowRight) {
+      c.moveSelection(0, 1);
+    } else if (k == LogicalKeyboardKey.backspace ||
+        k == LogicalKeyboardKey.delete ||
+        k == LogicalKeyboardKey.digit0 ||
+        k == LogicalKeyboardKey.numpad0) {
+      c.erase();
+    } else if (k == LogicalKeyboardKey.keyN) {
+      c.toggleNotes();
+    } else if (k == LogicalKeyboardKey.keyH) {
+      if (!c.locked) c.requestHint();
+    } else if (k == LogicalKeyboardKey.keyP || k == LogicalKeyboardKey.space) {
+      c.setPaused(!c.paused);
+    } else if (k == LogicalKeyboardKey.escape) {
+      c.dismissHint();
+      if (c.lockedDigit != 0) c.toggleLock(c.lockedDigit);
+    } else if (k == LogicalKeyboardKey.enter && c.hint != null) {
+      c.applyHint();
+    } else {
+      return KeyEventResult.ignored;
+    }
+    return KeyEventResult.handled;
+  }
+
+  // ── 弹窗 ───────────────────────────────────────────────
+
+  void _showFinished(LevelStats stats) {
+    final g = c.game;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => AlertDialog(
+        icon: const Icon(Icons.emoji_events_outlined, size: 40),
+        title: const Text('完成！'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text('${kVariantNames[g.variant]} · ${kLevelNames[g.level]}'),
+            const SizedBox(height: 16),
+            _statRow(ctx, '本次用时', formatTime(g.elapsed), strong: true),
+            _statRow(ctx, '最快', formatTime(stats.best)),
+            _statRow(ctx, '平均', formatTime(stats.average)),
+            _statRow(ctx, '最慢', formatTime(stats.worst)),
+            _statRow(ctx, '使用提示', '${g.hintsUsed} 次'),
+            if (g.elapsed == stats.best && stats.won > 1)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: Text(
+                  '新的最快纪录',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.primary),
+                ),
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              Navigator.of(context).pop();
+            },
+            child: const Text('返回主页'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.of(ctx).pop();
+              startNewGame(
+                context,
+                widget.store,
+                g.variant,
+                g.level,
+                replace: true,
+              );
+            },
+            child: const Text('下一题'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static Widget _statRow(
+    BuildContext context,
+    String label,
+    String value, {
+    bool strong = false,
+  }) {
+    final t = Theme.of(context).textTheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+        children: [
+          Text(label, style: t.bodyMedium),
+          Text(value, style: strong ? t.titleLarge : t.titleMedium),
+        ],
+      ),
+    );
+  }
+
+  Future<bool> _confirm(String title, String body) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text(title),
+        content: Text(body),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: const Text('确定'),
+          ),
+        ],
+      ),
+    );
+    return ok ?? false;
+  }
+
+  void _showRules() {
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('${kVariantNames[c.game.variant]}数独'),
+        content: Text(kVariantRules[c.game.variant]),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _menu(String action) async {
+    switch (action) {
+      case 'fill':
+        c.fillNotes();
+      case 'clear':
+        c.clearNotes();
+      case 'restart':
+        if (await _confirm('重新开始', '清空已填的数字和笔记，计时归零。')) c.restart();
+      case 'new':
+        if (await _confirm('换一题', '放弃当前这局，按相同玩法和难度出一道新题。') && mounted) {
+          startNewGame(
+            context,
+            widget.store,
+            c.game.variant,
+            c.game.level,
+            replace: true,
+          );
+        }
+      case 'rules':
+        _showRules();
+    }
+  }
+
+  // ── 界面 ───────────────────────────────────────────────
+
+  @override
+  Widget build(BuildContext context) {
+    return PopScope(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) c.save();
+      },
+      child: Focus(
+        focusNode: _focus,
+        autofocus: true,
+        onKeyEvent: _onKey,
+        child: ListenableBuilder(
+          listenable: Listenable.merge([c, widget.store]),
+          builder: (context, _) {
+            final g = c.game;
+            return Scaffold(
+              appBar: AppBar(
+                title: Text(
+                  '${kVariantNames[g.variant]} · ${kLevelNames[g.level]}',
+                ),
+                actions: [
+                  if (!g.finished)
+                    IconButton(
+                      tooltip: c.paused ? '继续' : '暂停',
+                      icon: Icon(
+                        c.paused
+                            ? Icons.play_arrow_rounded
+                            : Icons.pause_rounded,
+                      ),
+                      onPressed: () => c.setPaused(!c.paused),
+                    ),
+                  PopupMenuButton<String>(
+                    onSelected: _menu,
+                    itemBuilder: (_) => [
+                      PopupMenuItem(
+                        value: 'fill',
+                        enabled: !c.locked,
+                        child: const Text('自动填充候选数'),
+                      ),
+                      PopupMenuItem(
+                        value: 'clear',
+                        enabled: !c.locked,
+                        child: const Text('清空所有笔记'),
+                      ),
+                      const PopupMenuDivider(),
+                      PopupMenuItem(
+                        value: 'restart',
+                        enabled: !g.finished,
+                        child: const Text('重新开始'),
+                      ),
+                      const PopupMenuItem(value: 'new', child: Text('换一题')),
+                      const PopupMenuItem(value: 'rules', child: Text('规则说明')),
+                    ],
+                  ),
+                ],
+              ),
+              body: SafeArea(
+                child: LayoutBuilder(
+                  builder: (context, box) {
+                    final wide =
+                        box.maxWidth >= 720 &&
+                        box.maxWidth > box.maxHeight * 1.15;
+                    return wide ? _wide(context) : _narrow(context);
+                  },
+                ),
+              ),
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  Widget _narrow(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+      child: Column(
+        children: [
+          _status(context),
+          const SizedBox(height: 8),
+          Expanded(child: Center(child: _board(context))),
+          const SizedBox(height: 12),
+          if (c.hint != null || c.flagged.isNotEmpty)
+            _hintCard(context)
+          else ...[
+            _tools(context),
+            const SizedBox(height: 8),
+            SizedBox(height: 68, child: _pad(context, columns: 9)),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _wide(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 8, 24, 24),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: Center(child: _board(context))),
+          const SizedBox(width: 24),
+          SizedBox(
+            width: 340,
+            child: Column(
+              children: [
+                _status(context),
+                const SizedBox(height: 16),
+                _tools(context),
+                const SizedBox(height: 16),
+                AspectRatio(
+                  aspectRatio: 1.15,
+                  child: _pad(context, columns: 3),
+                ),
+                const SizedBox(height: 16),
+                if (c.hint != null || c.flagged.isNotEmpty)
+                  Flexible(child: _hintCard(context)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _status(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = Theme.of(context).textTheme.labelLarge
+        ?.copyWith(color: scheme.onSurfaceVariant);
+    final g = c.game;
+    Widget item(IconData icon, Widget child) => Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(icon, size: 18, color: scheme.onSurfaceVariant),
+        const SizedBox(width: 4),
+        child,
+      ],
+    );
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        if (widget.store.showTimer)
+          item(
+            Icons.timer_outlined,
+            ValueListenableBuilder<int>(
+              valueListenable: c.elapsed,
+              builder: (_, v, _) => Text(
+                formatTime(v),
+                style: style?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        item(Icons.grid_on_rounded, Text('${g.filled} / 81', style: style)),
+        if (widget.store.checkMistakes)
+          item(Icons.close_rounded, Text('错误 ${g.mistakes}', style: style)),
+        item(
+          Icons.lightbulb_outline_rounded,
+          Text('提示 ${g.hintsUsed}', style: style),
+        ),
+      ],
+    );
+  }
+
+  Widget _board(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final g = c.game;
+    final store = widget.store;
+    final wrong = <int>{
+      ...c.flagged,
+      if (store.checkMistakes)
+        for (var i = 0; i < 81; i++)
+          if (c.isWrong(i)) i,
+    };
+    return AspectRatio(
+      aspectRatio: 1,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final side = box.biggest.shortestSide;
+          return Stack(
+            fit: StackFit.expand,
+            children: [
+              GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapDown: (d) {
+                  final col = (d.localPosition.dx / side * 9).floor().clamp(
+                    0,
+                    8,
+                  );
+                  final row = (d.localPosition.dy / side * 9).floor().clamp(
+                    0,
+                    8,
+                  );
+                  _focus.requestFocus();
+                  c.tapCell(row * 9 + col);
+                },
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    painter: BoardPainter(
+                      scheme: scheme,
+                      fontFamily: Theme.of(context)
+                          .textTheme
+                          .bodyMedium
+                          ?.fontFamily,
+                      grid: g.grid,
+                      puzzle: g.puzzle,
+                      cand: g.cand,
+                      extraCells: c.extraCells,
+                      selected: c.selected,
+                      focusDigit: c.hint != null ? 0 : c.focusDigit,
+                      peers: store.highlightPeers && c.selected >= 0
+                          ? c.peers[c.selected]
+                          : null,
+                      conflicts: c.conflicts,
+                      wrong: wrong,
+                      hint: c.hint,
+                      hintHouses: [
+                        for (final h in c.hint?.houses ?? const <int>[])
+                          c.houses[h],
+                      ],
+                      highlightSame: store.highlightSame,
+                    ),
+                  ),
+                ),
+              ),
+              if (c.paused)
+                Material(
+                  color: scheme.surfaceContainerHigh,
+                  borderRadius: BorderRadius.circular(12),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => c.setPaused(false),
+                    child: Column(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        Icon(
+                          Icons.play_circle_outline_rounded,
+                          size: 64,
+                          color: scheme.primary,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          '已暂停，点击继续',
+                          style: Theme.of(context).textTheme.titleMedium,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _tools(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Widget tool(
+      IconData icon,
+      String label,
+      VoidCallback? onTap, {
+      bool selected = false,
+    }) {
+      final enabled = onTap != null;
+      final fg = !enabled
+          ? scheme.onSurface.withValues(alpha: 0.38)
+          : selected
+          ? scheme.onSecondaryContainer
+          : scheme.onSurfaceVariant;
+      return Expanded(
+        child: Semantics(
+          button: true,
+          label: label,
+          selected: selected,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(16),
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 6),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color: selected ? scheme.secondaryContainer : null,
+                      borderRadius: BorderRadius.circular(16),
+                    ),
+                    child: Icon(icon, color: fg),
+                  ),
+                  const SizedBox(height: 2),
+                  ExcludeSemantics(
+                    child: Text(
+                      label,
+                      style: Theme.of(context).textTheme.labelMedium
+                          ?.copyWith(color: fg),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    final off = c.locked;
+    return Row(
+      children: [
+        tool(Icons.undo_rounded, '撤销', c.canUndo && !off ? c.undo : null),
+        tool(Icons.redo_rounded, '重做', c.canRedo && !off ? c.redo : null),
+        tool(Icons.backspace_outlined, '擦除', off ? null : c.erase),
+        tool(
+          c.notesMode ? Icons.edit_rounded : Icons.edit_outlined,
+          c.notesMode ? '笔记 开' : '笔记',
+          off ? null : c.toggleNotes,
+          selected: c.notesMode,
+        ),
+        tool(Icons.lightbulb_outline_rounded, '提示', off ? null : c.requestHint),
+      ],
+    );
+  }
+
+  Widget _pad(BuildContext context, {required int columns}) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    Widget key(int d) {
+      final left = c.remaining[d];
+      final active = c.lockedDigit == d;
+      final done = left <= 0;
+      final bg = active
+          ? scheme.primary
+          : done
+          ? scheme.surfaceContainer
+          : scheme.secondaryContainer;
+      final fg = active
+          ? scheme.onPrimary
+          : done
+          ? scheme.onSurface.withValues(alpha: 0.38)
+          : scheme.onSecondaryContainer;
+      return Expanded(
+        child: Padding(
+          padding: EdgeInsets.all(columns == 9 ? 2 : 4),
+          child: Semantics(
+            button: true,
+            label: '数字 $d，还剩 $left 个',
+            child: Material(
+              color: bg,
+              borderRadius: BorderRadius.circular(12),
+              clipBehavior: Clip.antiAlias,
+              child: InkWell(
+                onTap: c.locked ? null : () => c.tapDigit(d),
+                onLongPress: c.locked ? null : () => c.toggleLock(d),
+                child: ExcludeSemantics(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Text(
+                        '$d',
+                        style: text.headlineSmall?.copyWith(
+                          color: fg,
+                          height: 1.1,
+                        ),
+                      ),
+                      Text(
+                        done ? '✓' : '$left',
+                        style: text.labelSmall?.copyWith(
+                          color: fg.withValues(alpha: 0.75),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    if (columns == 9) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [for (var d = 1; d <= 9; d++) key(d)],
+      );
+    }
+    return Column(
+      children: [
+        for (var r = 0; r < 3; r++)
+          Expanded(
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [for (var k = 1; k <= 3; k++) key(r * 3 + k)],
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _hintCard(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final h = c.hint;
+    final List<Widget> body;
+    final List<Widget> actions;
+    if (h == null) {
+      body = [
+        Text('有 ${c.flagged.length} 个数字填错了', style: text.titleMedium),
+        const SizedBox(height: 4),
+        Text('已在盘面上标红。先改正它们，再继续找下一步。', style: text.bodyMedium),
+      ];
+      actions = [
+        FilledButton.tonal(onPressed: c.dismissHint, child: const Text('知道了')),
+      ];
+    } else {
+      body = [
+        Row(
+          children: [
+            Icon(Icons.lightbulb_rounded, color: scheme.tertiary, size: 20),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                kTechniqueNames[h.technique],
+                style: text.titleMedium,
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 4),
+        Text(
+          hintConclusion(h),
+          style: text.bodyLarge?.copyWith(color: scheme.tertiary),
+        ),
+        const SizedBox(height: 4),
+        Text(
+          kTechniqueHelp[h.technique],
+          style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+        ),
+        if (c.hintFilledNotes)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              '提示基于候选数推理，已先补全缺失的笔记。',
+              style: text.bodySmall?.copyWith(color: scheme.onSurfaceVariant),
+            ),
+          ),
+      ];
+      actions = [
+        TextButton(onPressed: c.dismissHint, child: const Text('忽略')),
+        const SizedBox(width: 8),
+        FilledButton(onPressed: c.applyHint, child: const Text('应用')),
+      ];
+    }
+    return Card.filled(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 12, 8),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Flexible(
+              child: SingleChildScrollView(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: body,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Row(mainAxisAlignment: MainAxisAlignment.end, children: actions),
+          ],
+        ),
+      ),
+    );
+  }
+}

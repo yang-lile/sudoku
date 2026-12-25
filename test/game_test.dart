@@ -1,0 +1,124 @@
+// 对局逻辑与界面冒烟测试。
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sudoku/main.dart';
+import 'package:sudoku/src/core/sudoku_core.dart';
+import 'package:sudoku/src/data/store.dart';
+import 'package:sudoku/src/game/game_controller.dart';
+import 'package:sudoku/src/game/game_data.dart';
+import 'package:sudoku/src/ui/game_page.dart';
+
+Future<AppStore> _store() async {
+  SharedPreferences.setMockInitialValues({});
+  return AppStore.open();
+}
+
+void main() {
+  test('填数、笔记、撤销重做、存档往返', () async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.generateSync(0, 2, 7));
+    final c = GameController(store, game);
+    final cell = game.grid.indexOf(0);
+    final right = game.solution[cell];
+    final wrong = right % 9 + 1;
+
+    c.tapCell(cell);
+    c.toggleNotes();
+    c.tapDigit(3);
+    expect(game.cand[cell], 1 << 3);
+    c.toggleNotes();
+    c.tapDigit(wrong);
+    expect(game.grid[cell], wrong);
+    expect(game.cand[cell], 0);
+    expect(game.mistakes, 1);
+    expect(c.isWrong(cell), isTrue);
+    c.undo();
+    expect(game.grid[cell], 0);
+    expect(game.cand[cell], 1 << 3);
+    c.redo();
+    expect(game.grid[cell], wrong);
+
+    // 有错时提示应先指出错误
+    expect(c.requestHint(), HintOutcome.wrongDigits);
+    expect(c.flagged, {cell});
+    c.erase();
+
+    final back = GameData.fromJson(store.savedGame!.toJson())!;
+    expect(back.grid, game.grid);
+    expect(back.puzzle, game.puzzle);
+    c.dispose();
+  });
+
+  test('只靠提示能把各难度的题解完并记录成绩', () async {
+    final store = await _store();
+    for (var level = 1; level <= 5; level++) {
+      final game = GameData.fromPuzzle(
+        SudokuCore.generateSync(0, level, 100 + level),
+      );
+      final c = GameController(store, game);
+      LevelStats? result;
+      c.onFinished = (s) => result = s;
+      var guard = 0;
+      while (!game.finished) {
+        expect(c.requestHint(), HintOutcome.found, reason: 'level $level');
+        c.applyHint();
+        expect(++guard, lessThan(4000));
+      }
+      expect(game.grid, game.solution);
+      expect(result!.won, 1);
+      expect(store.savedGame, isNull);
+      c.dispose();
+    }
+  });
+
+  test('锁定数字后点格直接填入，填数会清理同区域笔记', () async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.generateSync(1, 1, 3));
+    final c = GameController(store, game);
+    c.fillNotes();
+    final cell = game.grid.indexOf(0);
+    final d = game.solution[cell];
+    c.toggleLock(d);
+    c.tapCell(cell);
+    expect(game.grid[cell], d);
+    for (final p in c.peers[cell]) {
+      expect(game.cand[p] & (1 << d), 0);
+    }
+    expect(c.remaining[d], 9 - game.grid.where((x) => x == d).length);
+    c.dispose();
+  });
+
+  testWidgets('主页与对局页能渲染（窄屏与宽屏）', (tester) async {
+    final store = await _store();
+    await tester.pumpWidget(SudokuApp(store: store));
+    expect(find.text('开始新游戏'), findsOneWidget);
+    expect(find.text('对角线'), findsOneWidget);
+
+    final game = GameData.fromPuzzle(SudokuCore.generateSync(2, 3, 5));
+    for (final size in const [
+      Size(390, 844),
+      Size(1280, 800),
+      Size(320, 568),
+    ]) {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: GamePage(store: store, game: game),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: '$size');
+      expect(find.text('提示'), findsWidgets);
+      await tester.tap(find.text('提示').first);
+      await tester.pump();
+      expect(find.text('应用'), findsOneWidget);
+      expect(tester.takeException(), isNull, reason: '$size 提示卡');
+      await tester.tap(find.text('忽略'));
+      await tester.pump();
+      await tester.pumpWidget(const SizedBox());
+    }
+    addTearDown(tester.view.reset);
+  });
+}

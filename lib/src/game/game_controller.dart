@@ -1,0 +1,414 @@
+// 一局游戏的交互逻辑。界面只调用这里的方法并监听变化。
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/foundation.dart';
+
+import '../core/sudoku_core.dart';
+import '../data/store.dart';
+import 'game_data.dart';
+
+class _Snapshot {
+  _Snapshot(GameData g)
+    : grid = Uint8List.fromList(g.grid),
+      cand = Uint16List.fromList(g.cand);
+  final Uint8List grid;
+  final Uint16List cand;
+}
+
+/// 请求提示的结果
+enum HintOutcome {
+  /// 找到了一步，已显示在盘面上
+  found,
+
+  /// 盘面上有填错的数字（已标出），先改正
+  wrongDigits,
+
+  /// 所有技巧都无法推进，改为直接揭示一格
+  revealed,
+}
+
+class GameController extends ChangeNotifier {
+  GameController(this.store, this.game) {
+    final houses = SudokuCore.houses(game.variant);
+    peers = List.generate(81, (_) => <int>{});
+    for (final h in houses) {
+      for (final a in h) {
+        for (final b in h) {
+          if (a != b) peers[a].add(b);
+        }
+      }
+    }
+    extraCells = {for (final h in houses.skip(27)) ...h};
+    this.houses = houses;
+    _refresh();
+    elapsed = ValueNotifier(game.elapsed);
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!paused && !game.finished) {
+        game.elapsed++;
+        elapsed.value = game.elapsed;
+        if (game.elapsed % 10 == 0) store.saveGame(game);
+      }
+    });
+  }
+
+  final AppStore store;
+  final GameData game;
+
+  late final List<List<int>> houses;
+  late final List<Set<int>> peers;
+  late final Set<int> extraCells;
+  late final ValueNotifier<int> elapsed;
+  late final Timer _timer;
+
+  int selected = -1;
+  bool notesMode = false;
+
+  /// 锁定的数字：非 0 时点击格子直接填入（先选数、再点格）
+  int lockedDigit = 0;
+  bool paused = false;
+  SudokuHint? hint;
+
+  /// 自动补全过候选数（用于提示时给出说明）
+  bool hintFilledNotes = false;
+
+  Set<int> conflicts = {};
+
+  /// 提示检查时发现的错误数字
+  Set<int> flagged = {};
+  final List<int> remaining = List.filled(10, 9);
+
+  final List<_Snapshot> _undo = [];
+  final List<_Snapshot> _redo = [];
+
+  /// 完成时回调（成绩已记录）
+  void Function(LevelStats stats)? onFinished;
+
+  bool get canUndo => _undo.isNotEmpty && !game.finished;
+  bool get canRedo => _redo.isNotEmpty && !game.finished;
+  bool get locked => paused || game.finished;
+
+  /// 需要在盘面上高亮的数字
+  int get focusDigit {
+    if (lockedDigit != 0) return lockedDigit;
+    if (selected >= 0 && game.grid[selected] != 0) return game.grid[selected];
+    return 0;
+  }
+
+  bool isWrong(int cell) =>
+      !game.isGiven(cell) &&
+      game.grid[cell] != 0 &&
+      game.grid[cell] != game.solution[cell];
+
+  void _refresh() {
+    conflicts = SudokuCore.conflicts(game.variant, game.grid);
+    remaining.fillRange(0, 10, 9);
+    for (final d in game.grid) {
+      if (d != 0) remaining[d]--;
+    }
+  }
+
+  void _push() {
+    _undo.add(_Snapshot(game));
+    if (_undo.length > 500) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void _changed({bool save = true}) {
+    _refresh();
+    if (save && !game.finished) store.saveGame(game);
+    notifyListeners();
+  }
+
+  void _clearTransient() {
+    hint = null;
+    flagged = {};
+  }
+
+  // ── 选择与输入 ──────────────────────────────────────────
+
+  void tapCell(int cell) {
+    if (locked) return;
+    selected = cell;
+    if (lockedDigit != 0) {
+      _enter(cell, lockedDigit);
+    } else {
+      notifyListeners();
+    }
+  }
+
+  void moveSelection(int dr, int dc) {
+    if (locked) return;
+    if (selected < 0) {
+      selected = 40;
+    } else {
+      final r = (selected ~/ 9 + dr + 9) % 9, c = (selected % 9 + dc + 9) % 9;
+      selected = r * 9 + c;
+    }
+    notifyListeners();
+  }
+
+  /// 数字键：有锁定数字时切换锁定，否则填入选中的格
+  void tapDigit(int digit) {
+    if (locked) return;
+    if (lockedDigit != 0) {
+      lockedDigit = lockedDigit == digit ? 0 : digit;
+      notifyListeners();
+    } else if (selected >= 0) {
+      _enter(selected, digit);
+    } else {
+      // 没选格子时点数字：进入"先选数"模式
+      lockedDigit = digit;
+      notifyListeners();
+    }
+  }
+
+  /// 键盘输入：始终填入选中的格
+  void enterDigit(int digit) {
+    if (locked || selected < 0) return;
+    _enter(selected, digit);
+  }
+
+  void toggleLock(int digit) {
+    if (locked) return;
+    lockedDigit = lockedDigit == digit ? 0 : digit;
+    notifyListeners();
+  }
+
+  void _enter(int cell, int digit) {
+    if (game.isGiven(cell)) {
+      notifyListeners();
+      return;
+    }
+    _clearTransient();
+    if (notesMode) {
+      if (game.grid[cell] != 0) {
+        notifyListeners();
+        return;
+      }
+      _push();
+      game.cand[cell] ^= 1 << digit;
+      _changed();
+      return;
+    }
+    _push();
+    if (game.grid[cell] == digit) {
+      game.grid[cell] = 0;
+    } else {
+      _place(cell, digit);
+      if (digit != game.solution[cell]) game.mistakes++;
+    }
+    _changed();
+    _checkFinished();
+  }
+
+  void _place(int cell, int digit) {
+    game.grid[cell] = digit;
+    game.cand[cell] = 0;
+    if (store.autoRemoveNotes) {
+      for (final p in peers[cell]) {
+        game.cand[p] &= ~(1 << digit);
+      }
+    }
+  }
+
+  void erase() {
+    if (locked || selected < 0 || game.isGiven(selected)) return;
+    if (game.grid[selected] == 0 && game.cand[selected] == 0) return;
+    _clearTransient();
+    _push();
+    game.grid[selected] = 0;
+    game.cand[selected] = 0;
+    _changed();
+  }
+
+  void toggleNotes() {
+    if (locked) return;
+    notesMode = !notesMode;
+    notifyListeners();
+  }
+
+  // ── 撤销 / 重做 ────────────────────────────────────────
+
+  void _restore(_Snapshot s) {
+    game.grid = Uint8List.fromList(s.grid);
+    game.cand = Uint16List.fromList(s.cand);
+  }
+
+  void undo() {
+    if (locked || _undo.isEmpty) return;
+    _clearTransient();
+    _redo.add(_Snapshot(game));
+    _restore(_undo.removeLast());
+    _changed();
+  }
+
+  void redo() {
+    if (locked || _redo.isEmpty) return;
+    _clearTransient();
+    _undo.add(_Snapshot(game));
+    _restore(_redo.removeLast());
+    _changed();
+  }
+
+  // ── 笔记 ───────────────────────────────────────────────
+
+  /// 为所有空格填上候选数（按当前盘面排除）
+  void fillNotes() {
+    if (locked) return;
+    _clearTransient();
+    _push();
+    game.cand = SudokuCore.autoCandidates(game.variant, game.grid);
+    _changed();
+  }
+
+  void clearNotes() {
+    if (locked) return;
+    _clearTransient();
+    _push();
+    game.cand = Uint16List(81);
+    _changed();
+  }
+
+  // ── 提示 ───────────────────────────────────────────────
+
+  /// 找下一步。技巧引擎基于笔记工作，所以缺失或记错的笔记会先补全。
+  HintOutcome requestHint() {
+    _clearTransient();
+    final wrong = {
+      for (var i = 0; i < 81; i++)
+        if (isWrong(i)) i,
+    };
+    if (wrong.isNotEmpty) {
+      flagged = wrong;
+      notifyListeners();
+      return HintOutcome.wrongDigits;
+    }
+    // 先把缺失或记错的笔记补全
+    final auto = SudokuCore.autoCandidates(game.variant, game.grid);
+    hintFilledNotes = false;
+    Uint16List? fixed;
+    for (var i = 0; i < 81; i++) {
+      if (game.grid[i] != 0) continue;
+      if (game.cand[i] & (1 << game.solution[i]) == 0) {
+        fixed ??= Uint16List.fromList(game.cand);
+        fixed[i] = auto[i];
+      }
+    }
+    if (fixed != null) {
+      _push();
+      game.cand = fixed;
+      hintFilledNotes = true;
+    }
+    var h = SudokuCore.hint(game.variant, game.grid, game.cand);
+    if (h != null && !_sound(h)) {
+      // 保险：结论与答案矛盾时，改用重新计算的候选数再找一次
+      if (fixed == null) _push();
+      game.cand = auto;
+      hintFilledNotes = true;
+      h = SudokuCore.hint(game.variant, game.grid, game.cand);
+      if (h != null && !_sound(h)) h = null;
+    }
+    if (h != null) {
+      hint = h;
+      if (h.isPlacement) selected = h.cell;
+      _changed();
+      return HintOutcome.found;
+    }
+    // 兜底：揭示一格（优先当前选中的空格）
+    var cell = selected >= 0 && game.grid[selected] == 0
+        ? selected
+        : game.grid.indexOf(0);
+    if (cell < 0) cell = 0;
+    hint = SudokuHint(
+      technique: 0,
+      cell: cell,
+      digit: game.solution[cell],
+      eliminations: const {},
+      causes: const {},
+      houses: const [],
+      chains: const [],
+    );
+    selected = cell;
+    _changed();
+    return HintOutcome.revealed;
+  }
+
+  /// 提示的结论是否与答案一致
+  bool _sound(SudokuHint h) {
+    if (h.isPlacement && game.solution[h.cell] != h.digit) return false;
+    for (final e in h.eliminations.entries) {
+      if (e.value & (1 << game.solution[e.key]) != 0) return false;
+    }
+    return true;
+  }
+
+  void applyHint() {
+    final h = hint;
+    if (h == null || locked) return;
+    _push();
+    h.eliminations.forEach((cell, mask) => game.cand[cell] &= ~mask);
+    if (h.isPlacement) _place(h.cell, h.digit);
+    game.hintsUsed++;
+    hint = null;
+    _changed();
+    _checkFinished();
+  }
+
+  void dismissHint() {
+    if (hint == null && flagged.isEmpty) return;
+    _clearTransient();
+    notifyListeners();
+  }
+
+  // ── 对局生命周期 ────────────────────────────────────────
+
+  void setPaused(bool value) {
+    if (game.finished || paused == value) return;
+    paused = value;
+    if (value) store.saveGame(game);
+    notifyListeners();
+  }
+
+  /// 离开对局页面前调用
+  void save() {
+    if (!game.finished) store.saveGame(game);
+  }
+
+  void restart() {
+    _clearTransient();
+    _undo.clear();
+    _redo.clear();
+    game.grid = Uint8List.fromList(game.puzzle);
+    game.cand = Uint16List(81);
+    game.elapsed = 0;
+    game.hintsUsed = 0;
+    game.mistakes = 0;
+    elapsed.value = 0;
+    selected = -1;
+    lockedDigit = 0;
+    paused = false;
+    _changed();
+  }
+
+  void _checkFinished() {
+    if (game.finished) return;
+    for (var i = 0; i < 81; i++) {
+      if (game.grid[i] != game.solution[i]) return;
+    }
+    game.finished = true;
+    lockedDigit = 0;
+    selected = -1;
+    store.saveGame(null);
+    final stats = store.recordWin(game.variant, game.level, game.elapsed);
+    notifyListeners();
+    onFinished?.call(stats);
+  }
+
+  @override
+  void dispose() {
+    _timer.cancel();
+    elapsed.dispose();
+    super.dispose();
+  }
+}

@@ -1,0 +1,250 @@
+// 棋盘绘制。只负责画，不持有状态。
+import 'dart:math' as math;
+import 'dart:typed_data';
+
+import 'package:material_ui/material_ui.dart';
+
+import '../core/sudoku_core.dart';
+
+class BoardPainter extends CustomPainter {
+  BoardPainter({
+    required this.scheme,
+    required this.grid,
+    required this.puzzle,
+    this.cand,
+    this.extraCells = const {},
+    this.selected = -1,
+    this.focusDigit = 0,
+    this.peers,
+    this.conflicts = const {},
+    this.wrong = const {},
+    this.hint,
+    this.hintHouses = const [],
+    this.highlightSame = true,
+    this.mini = false,
+    this.fontFamily,
+  });
+
+  final ColorScheme scheme;
+  final Uint8List grid;
+  final Uint8List puzzle;
+  final Uint16List? cand;
+  final Set<int> extraCells;
+  final int selected;
+  final int focusDigit;
+
+  /// 选中格的同区格（为空则不高亮）
+  final Set<int>? peers;
+  final Set<int> conflicts;
+  final Set<int> wrong;
+  final SudokuHint? hint;
+
+  /// 提示涉及的区域（每个区域 9 个格号）
+  final List<List<int>> hintHouses;
+  final bool highlightSame;
+
+  /// 缩略图模式：不画候选数，线条更细
+  final bool mini;
+  final String? fontFamily;
+
+  static final Map<(int, int, int, bool, String?), TextPainter> _cache = {};
+
+  TextPainter _text(int digit, Color color, double size, bool bold) {
+    final key = (digit, color.toARGB32(), (size * 8).round(), bold, fontFamily);
+    final hit = _cache[key];
+    if (hit != null) return hit;
+    if (_cache.length > 600) _cache.clear();
+    final tp = TextPainter(
+      text: TextSpan(
+        text: '$digit',
+        style: TextStyle(
+          color: color,
+          fontFamily: fontFamily,
+          fontSize: size,
+          height: 1,
+          fontWeight: bold ? FontWeight.w600 : FontWeight.w400,
+          fontFeatures: const [FontFeature.tabularFigures()],
+        ),
+      ),
+      textDirection: TextDirection.ltr,
+    )..layout();
+    return _cache[key] = tp;
+  }
+
+  Offset _candCenter(int cell, int digit, double cs) {
+    final x = cell % 9 * cs + ((digit - 1) % 3 + 0.5) * cs / 3;
+    final y = cell ~/ 9 * cs + ((digit - 1) ~/ 3 + 0.5) * cs / 3;
+    return Offset(x, y);
+  }
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final side = math.min(size.width, size.height);
+    final cs = side / 9;
+    final fill = Paint();
+    Rect cellRect(int c) => Rect.fromLTWH(c % 9 * cs, c ~/ 9 * cs, cs, cs);
+
+    final radius = Radius.circular(mini ? 4 : 12);
+    final board = RRect.fromRectAndRadius(
+      Offset.zero & Size(side, side),
+      radius,
+    );
+    canvas.save();
+    canvas.clipRRect(board);
+    canvas.drawRect(
+      board.outerRect,
+      fill..color = scheme.surfaceContainerLowest,
+    );
+
+    final h = hint;
+    final hintCells = {for (final hs in hintHouses) ...hs};
+    for (var c = 0; c < 81; c++) {
+      Color? bg;
+      if (extraCells.contains(c)) {
+        bg = scheme.tertiaryContainer.withValues(alpha: 0.55);
+      }
+      if (!mini) {
+        if (peers != null && peers!.contains(c)) {
+          bg = Color.alphaBlend(
+            scheme.primary.withValues(alpha: 0.08),
+            bg ?? scheme.surfaceContainerLowest,
+          );
+        }
+        if (highlightSame && focusDigit != 0 && grid[c] == focusDigit) {
+          bg = scheme.primaryContainer;
+        }
+        if (hintCells.contains(c)) {
+          bg = Color.alphaBlend(
+            scheme.tertiary.withValues(alpha: 0.14),
+            bg ?? scheme.surfaceContainerLowest,
+          );
+        }
+        if (c == selected) {
+          bg = Color.alphaBlend(
+            scheme.primary.withValues(alpha: 0.30),
+            scheme.surfaceContainerLowest,
+          );
+        }
+        if (h != null && h.cell == c) bg = scheme.tertiaryContainer;
+        if (conflicts.contains(c) || wrong.contains(c)) {
+          bg = c == selected
+              ? Color.alphaBlend(
+                  scheme.error.withValues(alpha: 0.30),
+                  scheme.errorContainer,
+                )
+              : scheme.errorContainer;
+        }
+      }
+      if (bg != null) canvas.drawRect(cellRect(c), fill..color = bg);
+    }
+
+    // 数字与候选数
+    final big = cs * 0.60, small = cs * 0.25;
+    for (var c = 0; c < 81; c++) {
+      final d = grid[c];
+      final center = cellRect(c).center;
+      if (d != 0) {
+        final given = puzzle[c] != 0;
+        final bad = conflicts.contains(c) || wrong.contains(c);
+        final color = bad && !given
+            ? scheme.error
+            : given
+            ? scheme.onSurface
+            : scheme.primary;
+        final tp = _text(d, color, big, given);
+        tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+      } else if (h != null && h.cell == c) {
+        final tp = _text(h.digit, scheme.tertiary, big, true);
+        tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+      } else if (!mini && cand != null && cand![c] != 0) {
+        final m = cand![c];
+        final elim = h?.eliminations[c] ?? 0;
+        final cause = h?.causes[c] ?? 0;
+        for (var k = 1; k <= 9; k++) {
+          if (m & (1 << k) == 0) continue;
+          final o = _candCenter(c, k, cs);
+          Color color = scheme.onSurfaceVariant;
+          if (elim & (1 << k) != 0) {
+            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.error);
+            color = scheme.onError;
+          } else if (cause & (1 << k) != 0) {
+            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.tertiary);
+            color = scheme.onTertiary;
+          } else if (highlightSame && k == focusDigit) {
+            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.primary);
+            color = scheme.onPrimary;
+          }
+          final tp = _text(k, color, small, false);
+          tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
+        }
+      }
+    }
+
+    // 网格线
+    final thin = Paint()
+      ..color = scheme.outlineVariant
+      ..strokeWidth = mini ? 0.5 : 1;
+    final thick = Paint()
+      ..color = scheme.outline
+      ..strokeWidth = mini ? 1 : 2.2;
+    for (var i = 1; i < 9; i++) {
+      if (i % 3 == 0) continue;
+      canvas.drawLine(Offset(i * cs, 0), Offset(i * cs, side), thin);
+      canvas.drawLine(Offset(0, i * cs), Offset(side, i * cs), thin);
+    }
+    for (var i = 3; i < 9; i += 3) {
+      canvas.drawLine(Offset(i * cs, 0), Offset(i * cs, side), thick);
+      canvas.drawLine(Offset(0, i * cs), Offset(side, i * cs), thick);
+    }
+    canvas.restore();
+    canvas.drawRRect(
+      board.deflate(thick.strokeWidth / 2),
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..color = scheme.outline
+        ..strokeWidth = thick.strokeWidth,
+    );
+
+    // 链：强关系（假→真）画实线，弱关系（真→假）画细线
+    if (h != null && !mini) {
+      for (final chain in h.chains) {
+        for (var i = 0; i + 1 < chain.length; i++) {
+          final a = chain[i], b = chain[i + 1];
+          final strong = !a.on && b.on;
+          final p = Paint()
+            ..color = scheme.tertiary.withValues(alpha: strong ? 0.95 : 0.7)
+            ..strokeWidth = strong ? cs * 0.07 : cs * 0.035
+            ..strokeCap = StrokeCap.round;
+          canvas.drawLine(
+            _candCenter(a.cell, a.digit, cs),
+            _candCenter(b.cell, b.digit, cs),
+            p,
+          );
+        }
+        for (final n in chain) {
+          final o = _candCenter(n.cell, n.digit, cs);
+          final ring = Paint()
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = cs * 0.03
+            ..color = scheme.tertiary;
+          canvas.drawCircle(o, cs * 0.15, ring);
+          if (n.on) {
+            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.tertiary);
+          }
+          final tp = _text(
+            n.digit,
+            n.on ? scheme.onTertiary : scheme.tertiary,
+            small,
+            true,
+          );
+          if (grid[n.cell] == 0) {
+            tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
+          }
+        }
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant BoardPainter old) => true;
+}
