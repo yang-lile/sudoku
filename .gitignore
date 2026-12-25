@@ -52,3 +52,7 @@ app.*.map.json
 
 # Claude Code
 .claude/
+
+# 服务端本地数据
+/server/data/
+/server/sudoku-server

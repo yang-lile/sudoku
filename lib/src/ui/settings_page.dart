@@ -1,6 +1,8 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../data/station.dart';
 import '../data/store.dart';
+import 'ask_text.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.store});
@@ -118,6 +120,25 @@ class SettingsPage extends StatelessWidget {
                     value: store.checkMistakes,
                     onChanged: (v) =>
                         store.update(() => store.checkMistakes = v),
+                  ),
+                  section('种子站'),
+                  ListTile(
+                    title: const Text('服务器地址'),
+                    subtitle: Text(
+                      store.serverUrl.isEmpty ? '未设置' : store.serverUrl,
+                    ),
+                    onTap: () async {
+                      final v = await askText(
+                        context,
+                        title: '服务器地址',
+                        initial: store.serverUrl,
+                        hint: 'https://example.com',
+                        validate: (s) => s.isEmpty || Station.parse(s) != null
+                            ? null
+                            : '请输入以 http:// 或 https:// 开头的地址',
+                      );
+                      if (v != null) store.update(() => store.serverUrl = v);
+                    },
                   ),
                 ],
               ),

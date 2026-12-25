@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../game/game_data.dart';
+import 'station.dart';
 
 const List<Color> kSeedColors = [
   Color(0xFF4F6BED),
@@ -66,6 +67,10 @@ class AppStore extends ChangeNotifier {
   int lastVariant = 0;
   int lastLevel = 1;
 
+  /// 种子站地址与上次使用的署名
+  String serverUrl = kDefaultServer;
+  String signature = '';
+
   final Map<String, LevelStats> _stats = {};
   GameData? savedGame;
 
@@ -79,7 +84,9 @@ class AppStore extends ChangeNotifier {
     showTimer = _prefs.getBool('timer') ?? true;
     autoRemoveNotes = _prefs.getBool('autoRemove') ?? true;
     checkMistakes = _prefs.getBool('check') ?? false;
-    lastVariant = (_prefs.getInt('variant') ?? 0).clamp(0, 5);
+    lastVariant = (_prefs.getInt('variant') ?? 0).clamp(0, 7);
+    serverUrl = _prefs.getString('server') ?? kDefaultServer;
+    signature = _prefs.getString('signature') ?? '';
     lastLevel = (_prefs.getInt('level') ?? 1).clamp(1, 5);
     try {
       final s = _prefs.getString('stats');
@@ -109,6 +116,8 @@ class AppStore extends ChangeNotifier {
     _prefs.setBool('check', checkMistakes);
     _prefs.setInt('variant', lastVariant);
     _prefs.setInt('level', lastLevel);
+    _prefs.setString('server', serverUrl);
+    _prefs.setString('signature', signature);
     notifyListeners();
   }
 

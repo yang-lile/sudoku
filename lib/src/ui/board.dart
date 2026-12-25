@@ -12,7 +12,7 @@ class BoardPainter extends CustomPainter {
     required this.grid,
     required this.puzzle,
     this.cand,
-    this.extraCells = const {},
+    required this.rules,
     this.selected = -1,
     this.focusDigit = 0,
     this.peers,
@@ -29,7 +29,7 @@ class BoardPainter extends CustomPainter {
   final Uint8List grid;
   final Uint8List puzzle;
   final Uint16List? cand;
-  final Set<int> extraCells;
+  final Rules rules;
   final int selected;
   final int focusDigit;
 
@@ -72,9 +72,58 @@ class BoardPainter extends CustomPainter {
   }
 
   Offset _candCenter(int cell, int digit, double cs) {
-    final x = cell % 9 * cs + ((digit - 1) % 3 + 0.5) * cs / 3;
-    final y = cell ~/ 9 * cs + ((digit - 1) ~/ 3 + 0.5) * cs / 3;
+    final top = rules.isKiller ? cs * 0.23 : 0.0,
+        side = rules.isKiller ? cs * 0.06 : 0.0;
+    final x =
+        cell % 9 * cs + side + ((digit - 1) % 3 + 0.5) * (cs - 2 * side) / 3;
+    final y =
+        cell ~/ 9 * cs + top + ((digit - 1) ~/ 3 + 0.5) * (cs - top - side) / 3;
     return Offset(x, y);
+  }
+
+  /// 杀手的笼子：虚线轮廓，左上角写和
+  void _paintCages(Canvas canvas, double cs) {
+    final pen = Paint()
+      ..color = scheme.onSurfaceVariant
+      ..strokeWidth = mini ? 0.5 : 1;
+    final inset = cs * 0.06, dash = math.max(cs * 0.07, 1.5);
+    void line(Offset a, Offset b) {
+      final v = b - a, n = v.distance;
+      for (var d = 0.0; d < n; d += dash * 2) {
+        canvas.drawLine(
+          a + v * (d / n),
+          a + v * (math.min(d + dash, n) / n),
+          pen,
+        );
+      }
+    }
+
+    final labelled = <int>{};
+    for (var c = 0; c < 81; c++) {
+      final id = rules.cageOf(c), x = c % 9 * cs, y = c ~/ 9 * cs;
+      double edge(bool inGrid, int other) =>
+          inGrid && rules.cageOf(other) == id ? 0 : inset;
+      final l = edge(c % 9 > 0, c - 1), r = edge(c % 9 < 8, c + 1);
+      final t = edge(c > 8, c - 9), b = edge(c < 72, c + 9);
+      if (l > 0) line(Offset(x + l, y + t), Offset(x + l, y + cs - b));
+      if (r > 0) {
+        line(Offset(x + cs - r, y + t), Offset(x + cs - r, y + cs - b));
+      }
+      if (t > 0) line(Offset(x + l, y + t), Offset(x + cs - r, y + t));
+      if (b > 0) {
+        line(Offset(x + l, y + cs - b), Offset(x + cs - r, y + cs - b));
+      }
+      if (labelled.add(id) && !mini) {
+        final tp = _text(rules.cageSum(id), scheme.onSurface, cs * 0.2, true);
+        final o = Offset(x + cs * 0.1, y + cs * 0.03);
+        // 垫一块底色，盖住笼子的虚线，避免和数字重叠
+        canvas.drawRect(
+          o & Size(tp.width + 2, tp.height),
+          Paint()..color = scheme.surfaceContainerLowest,
+        );
+        tp.paint(canvas, o + const Offset(1, 0));
+      }
+    }
   }
 
   @override
@@ -100,7 +149,7 @@ class BoardPainter extends CustomPainter {
     final hintCells = {for (final hs in hintHouses) ...hs};
     for (var c = 0; c < 81; c++) {
       Color? bg;
-      if (extraCells.contains(c)) {
+      if (rules.extraCells.contains(c)) {
         bg = scheme.tertiaryContainer.withValues(alpha: 0.55);
       }
       if (!mini) {
@@ -139,7 +188,8 @@ class BoardPainter extends CustomPainter {
     }
 
     // 数字与候选数
-    final big = cs * 0.60, small = cs * 0.25;
+    final big = cs * 0.60, small = cs * (rules.isKiller ? 0.21 : 0.25);
+    final dot = cs * (rules.isKiller ? 0.115 : 0.15);
     for (var c = 0; c < 81; c++) {
       final d = grid[c];
       final center = cellRect(c).center;
@@ -165,13 +215,13 @@ class BoardPainter extends CustomPainter {
           final o = _candCenter(c, k, cs);
           Color color = scheme.onSurfaceVariant;
           if (elim & (1 << k) != 0) {
-            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.error);
+            canvas.drawCircle(o, dot, fill..color = scheme.error);
             color = scheme.onError;
           } else if (cause & (1 << k) != 0) {
-            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.tertiary);
+            canvas.drawCircle(o, dot, fill..color = scheme.tertiary);
             color = scheme.onTertiary;
           } else if (highlightSame && k == focusDigit) {
-            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.primary);
+            canvas.drawCircle(o, dot, fill..color = scheme.primary);
             color = scheme.onPrimary;
           }
           final tp = _text(k, color, small, false);
@@ -187,15 +237,21 @@ class BoardPainter extends CustomPainter {
     final thick = Paint()
       ..color = scheme.outline
       ..strokeWidth = mini ? 1 : 2.2;
-    for (var i = 1; i < 9; i++) {
-      if (i % 3 == 0) continue;
-      canvas.drawLine(Offset(i * cs, 0), Offset(i * cs, side), thin);
-      canvas.drawLine(Offset(0, i * cs), Offset(side, i * cs), thin);
+    // 宫的边界由规则决定（锯齿的宫不是 3×3），先画细线再画粗线
+    for (final pass in [thin, thick]) {
+      for (var c = 0; c < 81; c++) {
+        final r = cellRect(c);
+        if (c % 9 < 8 &&
+            (rules.boxOf[c] != rules.boxOf[c + 1]) == (pass == thick)) {
+          canvas.drawLine(r.topRight, r.bottomRight, pass);
+        }
+        if (c < 72 &&
+            (rules.boxOf[c] != rules.boxOf[c + 9]) == (pass == thick)) {
+          canvas.drawLine(r.bottomLeft, r.bottomRight, pass);
+        }
+      }
     }
-    for (var i = 3; i < 9; i += 3) {
-      canvas.drawLine(Offset(i * cs, 0), Offset(i * cs, side), thick);
-      canvas.drawLine(Offset(0, i * cs), Offset(side, i * cs), thick);
-    }
+    if (rules.isKiller) _paintCages(canvas, cs);
     canvas.restore();
     canvas.drawRRect(
       board.deflate(thick.strokeWidth / 2),
@@ -227,9 +283,9 @@ class BoardPainter extends CustomPainter {
             ..style = PaintingStyle.stroke
             ..strokeWidth = cs * 0.03
             ..color = scheme.tertiary;
-          canvas.drawCircle(o, cs * 0.15, ring);
+          canvas.drawCircle(o, dot, ring);
           if (n.on) {
-            canvas.drawCircle(o, cs * 0.15, fill..color = scheme.tertiary);
+            canvas.drawCircle(o, dot, fill..color = scheme.tertiary);
           }
           final tp = _text(
             n.digit,

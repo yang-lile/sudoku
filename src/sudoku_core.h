@@ -31,8 +31,29 @@ enum {
   SDK_CENTERDOT = 3, /* 中心点 */
   SDK_ASTERISK = 4,  /* 星型 */
   SDK_PERCENT = 5,   /* 百分号 */
-  SDK_VARIANT_COUNT = 6
+  SDK_JIGSAW = 6,    /* 锯齿：宫的形状由 layout 给出 */
+  SDK_KILLER = 7,    /* 杀手：笼子及其和由 layout 给出 */
+  SDK_VARIANT_COUNT = 8
 };
+
+/* 题族：序列号的第一部分。0..7 与变体编号相同，题目保证唯一解；
+ * SDK_FAMILY_RANDOM 是标准规则下随机摆放提示数的盘面，不保证有解，只用于统计。 */
+enum { SDK_FAMILY_RANDOM = 8, SDK_FAMILY_COUNT = 9 };
+
+/* 生成算法版本。同一版本内"题族 + 编号 → 题目"永远不变；改动任何会影响出题
+ * 结果的代码（随机数、回溯顺序、挖空规则）都必须加 1。 */
+#define SDK_GEN_VERSION 1
+/* 定级引擎版本。改动技巧、层级或顺序会让统计口径变化，需要加 1。 */
+#define SDK_GRADE_VERSION 1
+
+#define SDK_NUMBER_BITS 35 /* 编号范围 0 .. 2^35-1（约 343 亿） */
+#define SDK_SERIAL_CAP 16  /* 序列号字符串缓冲区，形如 C1-0000-03V7 */
+#define SDK_SOLUTION_CAP 101 /* 随机盘面最多数到这么多个解 */
+
+/* layout：锯齿和杀手需要的附加数据，162 字节；其他变体传 NULL。
+ *   [0..80]   每格所属的宫（锯齿，0..8）或笼子（杀手，0..80）编号
+ *   [81..161] 杀手：各笼子的和；锯齿：未使用，填 0 */
+#define SDK_LAYOUT_SIZE 162
 
 /* 技巧编号（sdk_hint / sdk_grade 返回） */
 enum {
@@ -58,7 +79,11 @@ enum {
   SDK_T_XYCHAIN = 19,     /* 双值格链 */
   SDK_T_AIC = 20,         /* 交替推理链 */
   SDK_T_FORCING = 21,     /* 强制链（矛盾） */
-  SDK_T_COUNT = 22
+  SDK_T_CAGE = 22,        /* 笼子组合（以下仅杀手） */
+  SDK_T_RULE45 = 23,      /* 45 法则：只剩一格 */
+  SDK_T_CAGE_PERM = 24,   /* 笼子排列：逐个排列验证 */
+  SDK_T_VIRTUAL_CAGE = 25, /* 虚拟笼子：45 法则剩下多格 */
+  SDK_T_COUNT = 26
 };
 
 #define SDK_MAX_HOUSES 32
@@ -66,30 +91,47 @@ enum {
 
 /* 返回该变体的区域数；houses 输出 n*9 个格号（前 27 个依次是 9 行、9 列、9 宫，
  * 之后是额外区域）。houses 需至少 SDK_MAX_HOUSES*9 字节。 */
-SDK_API int32_t sdk_topology(int32_t variant, uint8_t *houses);
+SDK_API int32_t sdk_topology(int32_t variant, const uint8_t *layout,
+                             uint8_t *houses);
 
 /* 数解的个数，最多数到 limit。solution 非空时写入找到的第一个解。 */
-SDK_API int32_t sdk_count_solutions(int32_t variant, const uint8_t *grid,
+SDK_API int32_t sdk_count_solutions(int32_t variant, const uint8_t *layout,
+                                    const uint8_t *grid,
                                     int32_t limit, uint8_t *solution);
 
 /* 标出冲突格（同一区域内重复的数字）。返回冲突格数量。 */
-SDK_API int32_t sdk_conflicts(int32_t variant, const uint8_t *grid,
-                              uint8_t *bad);
+SDK_API int32_t sdk_conflicts(int32_t variant, const uint8_t *layout,
+                              const uint8_t *grid, uint8_t *bad);
 
 /* 自动候选数：空格 = 1..9 去掉同区域已出现的数字；已填格为 0。 */
-SDK_API void sdk_auto_candidates(int32_t variant, const uint8_t *grid,
-                                 uint16_t *cand);
+SDK_API void sdk_auto_candidates(int32_t variant, const uint8_t *layout,
+                                 const uint8_t *grid, uint16_t *cand);
 
 /* 评估难度。返回 1..5（入门..专家）；0 = 现有技巧解不完；-1 = 无解或多解。
  * info 非空时写入：[0] 难度分 [1] 用到的最难技巧 [2] 步数
  * [3..3+SDK_T_COUNT) 各技巧使用次数。info 至少 3+SDK_T_COUNT 个 int32。 */
-SDK_API int32_t sdk_grade(int32_t variant, const uint8_t *grid, int32_t *info);
+SDK_API int32_t sdk_grade(int32_t variant, const uint8_t *layout,
+                          const uint8_t *grid, int32_t *info);
 
-/* 生成一道指定难度（1..5）的唯一解题目。返回实际难度（极少数情况下与目标
- * 不同，此时返回最接近的）。info 同 sdk_grade，另外 info[3+SDK_T_COUNT] 为
- * 尝试次数，故 info 至少 4+SDK_T_COUNT 个 int32。 */
-SDK_API int32_t sdk_generate(int32_t variant, int32_t level, uint64_t seed,
-                             uint8_t *puzzle, uint8_t *solution, int32_t *info);
+/* 由题族和编号得到题目，结果在所有平台上完全一致。
+ * 返回解的个数：唯一解题族恒为 1；随机盘面为 0..SDK_SOLUTION_CAP（到上限即止）。
+ * 参数非法返回 -1。solution 写入一个解（无解则全 0）；layout 至少 SDK_LAYOUT_SIZE 字节。 */
+SDK_API int32_t sdk_make(int32_t family, uint64_t number, uint8_t *puzzle,
+                         uint8_t *solution, uint8_t *layout);
+
+/* 从编号 start 开始逐个查找难度为 level（1..5）的题，最多试 max_tries 个。
+ * 入门、初级还会要求提示数不要太少。返回实际难度；没找到时返回试过的题里
+ * 难度最接近的。*number 写入编号，info 同 sdk_grade（允许为空）。 */
+SDK_API int32_t sdk_find(int32_t family, int32_t level, uint64_t start,
+                         int32_t max_tries, uint64_t *number, uint8_t *puzzle,
+                         uint8_t *solution, uint8_t *layout, int32_t *info);
+
+/* 序列号编码（out 至少 SDK_SERIAL_CAP 字节，以 0 结尾）。成功返回 1。 */
+SDK_API int32_t sdk_serial_encode(int32_t family, uint64_t number, char *out);
+
+/* 序列号解码，忽略大小写、空格和连字符。返回 1 成功；0 格式错误或校验位不符；
+ * -1 格式正确但版本不是 SDK_GEN_VERSION。 */
+SDK_API int32_t sdk_serial_decode(const char *text, int32_t *family, uint64_t *number);
 
 /* 找下一步提示（按由易到难的固定顺序，返回第一个命中的技巧）。
  * 返回写入 out 的 int32 个数，0 表示没有找到。布局：
@@ -97,8 +139,8 @@ SDK_API int32_t sdk_generate(int32_t variant, int32_t level, uint64_t seed,
  *   [3] ne 删减条数  [4] nc 依据格条数  [5] nh 相关区域数  [6] nk 链节点数
  *   之后依次：ne×(格号, 要删的候选位图)、nc×(格号, 相关候选位图)、
  *   nh×区域号、nk×(格号, 数字, 真1/假0)；链中 (-1,0,0) 为两段的分隔。 */
-SDK_API int32_t sdk_hint(int32_t variant, const uint8_t *grid,
-                         const uint16_t *cand, int32_t *out, int32_t cap);
+SDK_API int32_t sdk_hint(int32_t variant, const uint8_t *layout,
+                         const uint8_t *grid, const uint16_t *cand, int32_t *out, int32_t cap);
 
 #ifdef __cplusplus
 }

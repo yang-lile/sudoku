@@ -1,27 +1,28 @@
-/* 原生自测：cc -O2 -Isrc src/sudoku_core.c tool/core_test.c -o /tmp/core_test && /tmp/core_test */
+/* C 核心批量自测与分布统计。
+ *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test
+ *   build/core_test [每个题族的题数，默认 200]
+ * 对每道题检查：唯一解、答案合法、逐步提示不与答案矛盾、序列号往返。 */
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
-#include <stdlib.h>
 #include "sudoku_core.h"
 
 static double now(void) { return (double)clock() / CLOCKS_PER_SEC; }
 
-/* 用 sdk_hint 一步步解到底，检查每一步都不与答案矛盾 */
-static int solve_by_hints(int variant, const uint8_t *puz, const uint8_t *sol, int *maxtech) {
+/* 按提示走到底。返回 1 解完、0 技巧不够、负数为错误 */
+static int solve_by_hints(int v, const uint8_t *lay, const uint8_t *puz, const uint8_t *sol) {
   uint8_t g[81];
-  uint16_t c[81];
+  uint16_t c[81], a[81];
   int32_t out[SDK_HINT_CAP];
-  int steps = 0, i, left = 0;
+  int steps = 0, i, k, left = 0;
   memcpy(g, puz, 81);
-  sdk_auto_candidates(variant, g, c);
+  sdk_auto_candidates(v, lay, g, c);
   for (i = 0; i < 81; i++) left += !g[i];
   while (left) {
-    int n = sdk_hint(variant, g, c, out, SDK_HINT_CAP), ne, k;
-    if (!n || ++steps > 4000) return -1;
-    if (out[0] > *maxtech) *maxtech = out[0];
-    ne = out[3];
-    for (k = 0; k < ne; k++) {
+    if (!sdk_hint(v, lay, g, c, out, SDK_HINT_CAP)) return 0;
+    if (++steps > 4000) return -1;
+    for (k = 0; k < out[3]; k++) {
       int cell = out[7 + 2 * k], m = out[8 + 2 * k];
       if (m & (1 << sol[cell])) return -2; /* 删掉了正确答案 */
       c[cell] &= (uint16_t)~m;
@@ -29,41 +30,92 @@ static int solve_by_hints(int variant, const uint8_t *puz, const uint8_t *sol, i
     if (out[1] >= 0) {
       if (sol[out[1]] != out[2]) return -3; /* 填错 */
       g[out[1]] = (uint8_t)out[2];
-      sdk_auto_candidates(variant, g, c + 0); /* 简化：重算后再套用历史删减不必要，仅测试正确性 */
+      sdk_auto_candidates(v, lay, g, a);
+      for (i = 0; i < 81; i++) c[i] &= a[i];
       left--;
     }
   }
-  return steps;
+  return 1;
 }
 
 int main(int argc, char **argv) {
-  static const char *vn[] = {"classic", "diagonal", "windoku", "centerdot", "asterisk", "percent"};
-  int rounds = argc > 1 ? atoi(argv[1]) : 20, v, lv, r, fail = 0;
-  for (v = 0; v < SDK_VARIANT_COUNT; v++)
-    for (lv = 1; lv <= 5; lv++) {
-      int hit = 0, givens = 0, attempts = 0, bad = 0;
-      double t0 = now(), worst = 0;
-      for (r = 0; r < rounds; r++) {
-        uint8_t p[81], s[81];
-        int32_t info[4 + SDK_T_COUNT];
-        int i, mt = 0, st;
-        double t1 = now(), dt;
-        int got = sdk_generate(v, lv, (uint64_t)(v * 1000003 + lv * 7919 + r), p, s, info);
-        dt = now() - t1;
-        if (dt > worst) worst = dt;
-        hit += got == lv;
-        attempts += info[3 + SDK_T_COUNT];
-        for (i = 0; i < 81; i++) givens += p[i] != 0;
-        if (sdk_count_solutions(v, p, 2, 0) != 1) bad++;
-        if (sdk_grade(v, p, 0) != got) bad++;
-        st = solve_by_hints(v, p, s, &mt);
-        if (st < 0) { bad++; printf("  !! hint-solve failed code=%d v=%d lv=%d r=%d\n", st, v, lv, r); }
+  static const char *names[] = {"classic", "diagonal", "windoku", "centerdot", "asterisk",
+                                "percent", "jigsaw", "killer"};
+  int n = argc > 1 ? atoi(argv[1]) : 200, f, i, k, fail = 0;
+  uint8_t p[81], s[81], lay[SDK_LAYOUT_SIZE];
+  for (f = 0; f < SDK_VARIANT_COUNT; f++) {
+    int lv[6] = {0}, givens = 0, bad = 0;
+    double make = 0, slow = 0;
+    for (i = 0; i < n; i++) {
+      char text[SDK_SERIAL_CAP];
+      int32_t fam;
+      uint64_t num;
+      int g, r;
+      double t = now(), dt;
+      sdk_make(f, (uint64_t)i, p, s, lay);
+      dt = now() - t;
+      make += dt;
+      if (dt > slow) slow = dt;
+      for (k = 0; k < 81; k++) givens += p[k] != 0;
+      g = sdk_grade(f, lay, p, 0);
+      if (g < 0 || sdk_conflicts(f, lay, s, 0)) {
+        bad++;
+        printf("  !! %s #%d 不是唯一解或答案非法\n", names[f], i);
+        continue;
       }
-      fail += bad;
-      printf("%-9s L%d  命中 %2d/%d  平均提示数 %.1f  平均尝试 %.1f  平均 %.0fms  最慢 %.0fms  异常 %d\n",
-             vn[v], lv, hit, rounds, (double)givens / rounds, (double)attempts / rounds,
-             (now() - t0) * 1000 / rounds, worst * 1000, bad);
+      lv[g]++;
+      r = solve_by_hints(f, lay, p, s);
+      if (r < 0 || (r == 1) != (g > 0)) {
+        bad++;
+        printf("  !! %s #%d 提示出错 %d (等级 %d)\n", names[f], i, r, g);
+      }
+      sdk_serial_encode(f, (uint64_t)i, text);
+      if (sdk_serial_decode(text, &fam, &num) != 1 || fam != f || num != (uint64_t)i) bad++;
     }
+    fail += bad;
+    printf("%-9s 入门 %5.1f%% 初级 %5.1f%% 中级 %5.1f%% 高级 %5.1f%% 专家 %5.1f%% 超纲 %5.1f%% | "
+           "提示数 %.1f | 出题 %.2fms 最慢 %.0fms | 异常 %d\n", names[f],
+           100.0 * lv[1] / n, 100.0 * lv[2] / n, 100.0 * lv[3] / n, 100.0 * lv[4] / n,
+           100.0 * lv[5] / n, 100.0 * lv[0] / n, (double)givens / n, make * 1000 / n, slow * 1000, bad);
+    fflush(stdout);
+  }
+  {
+    int none[82] = {0}, one[82] = {0}, many[82] = {0}, cap = 0;
+    double t = now(), slow = 0;
+    for (i = 0; i < n * 10; i++) {
+      double t1 = now();
+      int c = sdk_make(SDK_FAMILY_RANDOM, (uint64_t)i, p, s, lay), g = 0;
+      if (now() - t1 > slow) slow = now() - t1;
+      for (k = 0; k < 81; k++) g += p[k] != 0;
+      if (c == 0) none[g]++;
+      else if (c == 1) one[g]++;
+      else many[g]++;
+      cap += c == SDK_SOLUTION_CAP;
+    }
+    printf("随机摆放 %d 个，平均 %.2fms，最慢 %.0fms，达到计数上限 %d\n", n * 10,
+           (now() - t) * 100 / n, slow * 1000, cap);
+    for (k = 0; k < 82; k++)
+      if (none[k] + one[k] + many[k])
+        printf("  %2d 个数字：无解 %6d  唯一解 %4d  多解 %6d\n", k, none[k], one[k], many[k]);
+  }
+  puts("按难度查找（每级 20 次）：");
+  for (f = 0; f < SDK_VARIANT_COUNT; f++) {
+    int level;
+    printf("  %-9s", names[f]);
+    for (level = 1; level <= 5; level++) {
+      int hit = 0;
+      double t = now(), slow = 0;
+      for (i = 0; i < 20; i++) {
+        uint64_t num;
+        double t1 = now();
+        hit += sdk_find(f, level, (uint64_t)i * 1000003u, 400, &num, p, s, lay, 0) == level;
+        if (now() - t1 > slow) slow = now() - t1;
+      }
+      printf(" L%d %d/20 %.0f/%.0fms", level, hit, (now() - t) * 50, slow * 1000);
+    }
+    puts("");
+    fflush(stdout);
+  }
   printf(fail ? "FAILED: %d\n" : "ALL OK\n", fail);
   return fail != 0;
 }

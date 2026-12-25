@@ -17,7 +17,7 @@ Future<AppStore> _store() async {
 void main() {
   test('填数、笔记、撤销重做、存档往返', () async {
     final store = await _store();
-    final game = GameData.fromPuzzle(SudokuCore.generateSync(0, 2, 7));
+    final game = GameData.fromPuzzle(SudokuCore.findSync(0, 2, 7));
     final c = GameController(store, game);
     final cell = game.grid.indexOf(0);
     final right = game.solution[cell];
@@ -54,7 +54,7 @@ void main() {
     final store = await _store();
     for (var level = 1; level <= 5; level++) {
       final game = GameData.fromPuzzle(
-        SudokuCore.generateSync(0, level, 100 + level),
+        SudokuCore.findSync(0, level, 100 + level),
       );
       final c = GameController(store, game);
       LevelStats? result;
@@ -74,7 +74,7 @@ void main() {
 
   test('锁定数字后点格直接填入，填数会清理同区域笔记', () async {
     final store = await _store();
-    final game = GameData.fromPuzzle(SudokuCore.generateSync(1, 1, 3));
+    final game = GameData.fromPuzzle(SudokuCore.findSync(1, 1, 3));
     final c = GameController(store, game);
     c.fillNotes();
     final cell = game.grid.indexOf(0);
@@ -89,35 +89,49 @@ void main() {
     c.dispose();
   });
 
+  test('杀手与锯齿存档往返，旧存档被忽略', () async {
+    for (final v in [kJigsaw, kKiller]) {
+      final game = GameData.fromPuzzle(SudokuCore.makeSync(v, 5));
+      final back = GameData.fromJson(game.toJson())!;
+      expect(back.serial, game.serial);
+      expect(back.rules.layout, game.rules.layout);
+      expect(GameData.fromJson(game.toJson()..remove('layout')), isNull);
+      expect(GameData.fromJson(game.toJson()..remove('serial')), isNull);
+    }
+  });
+
   testWidgets('主页与对局页能渲染（窄屏与宽屏）', (tester) async {
     final store = await _store();
     await tester.pumpWidget(SudokuApp(store: store));
     expect(find.text('开始新游戏'), findsOneWidget);
     expect(find.text('对角线'), findsOneWidget);
+    expect(find.text('杀手'), findsOneWidget);
 
-    final game = GameData.fromPuzzle(SudokuCore.generateSync(2, 3, 5));
-    for (final size in const [
-      Size(390, 844),
-      Size(1280, 800),
-      Size(320, 568),
-    ]) {
-      tester.view.physicalSize = size;
-      tester.view.devicePixelRatio = 1;
-      await tester.pumpWidget(
-        MaterialApp(
-          home: GamePage(store: store, game: game),
-        ),
-      );
-      await tester.pump();
-      expect(tester.takeException(), isNull, reason: '$size');
-      expect(find.text('提示'), findsWidgets);
-      await tester.tap(find.text('提示').first);
-      await tester.pump();
-      expect(find.text('应用'), findsOneWidget);
-      expect(tester.takeException(), isNull, reason: '$size 提示卡');
-      await tester.tap(find.text('忽略'));
-      await tester.pump();
-      await tester.pumpWidget(const SizedBox());
+    for (final variant in [2, kJigsaw, kKiller]) {
+      final game = GameData.fromPuzzle(SudokuCore.findSync(variant, 3, 5));
+      for (final size in const [
+        Size(390, 844),
+        Size(1280, 800),
+        Size(320, 568),
+      ]) {
+        tester.view.physicalSize = size;
+        tester.view.devicePixelRatio = 1;
+        await tester.pumpWidget(
+          MaterialApp(
+            home: GamePage(store: store, game: game),
+          ),
+        );
+        await tester.pump();
+        expect(tester.takeException(), isNull, reason: '$size');
+        expect(find.text('提示'), findsWidgets);
+        await tester.tap(find.text('提示').first);
+        await tester.pump();
+        expect(find.text('应用'), findsOneWidget);
+        expect(tester.takeException(), isNull, reason: '$size 提示卡');
+        await tester.tap(find.text('忽略'));
+        await tester.pump();
+        await tester.pumpWidget(const SizedBox());
+      }
     }
     addTearDown(tester.view.reset);
   });

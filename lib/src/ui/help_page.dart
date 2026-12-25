@@ -8,10 +8,10 @@ class HelpPage extends StatelessWidget {
   /// 每个难度新增的技巧（技巧编号见 sudoku_core.h）
   static const List<List<int>> _tiers = [
     [],
-    [2, 3],
-    [4, 5, 6],
-    [7, 8, 11, 14, 9, 10],
-    [15, 12, 16, 17, 18, 19, 13],
+    [2, 3, 22],
+    [4, 5, 6, 23],
+    [7, 8, 11, 14, 9, 10, 24],
+    [15, 12, 16, 17, 18, 19, 13, 25],
     [20, 21],
   ];
 
@@ -70,7 +70,7 @@ class HelpPage extends StatelessWidget {
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: Text(
-                    '每道题都是现场生成的，并保证只有一个解。生成后由解题引擎像人一样从最简单的技巧开始尝试，'
+                    '每道题都由序列号现场推出，同一个序列号在任何设备上都是同一道题，并且只有一个解。题目由解题引擎像人一样从最简单的技巧开始尝试，'
                     '解完整道题所必须用到的最难技巧决定了难度。',
                     style: text.bodyMedium,
                   ),

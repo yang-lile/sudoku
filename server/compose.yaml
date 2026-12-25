@@ -1,0 +1,20 @@
+# 在 server/ 目录运行：podman compose up -d --build（或 docker compose）
+services:
+  sudoku:
+    build:
+      context: ..
+      dockerfile: server/Dockerfile
+    # 前面有反向代理时加上 -trust-proxy，否则所有访客会共用一份限流额度
+    command: ["-scan-rate", "50"]
+    ports:
+      - "127.0.0.1:8787:8787"
+    volumes:
+      - sudoku-data:/data
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 256m
+    cpus: 1
+    restart: unless-stopped
+volumes:
+  sudoku-data:

@@ -2,10 +2,20 @@
 
 C 语言算法核心 + Flutter（Material Design 3）界面，支持 Android、iOS、macOS、Windows、Linux。
 
-- 题目全部现场生成，保证唯一解，没有内置题库。
-- 难度由解题引擎评估：解完整道题必须用到的最难技巧决定等级。
-- 提示引擎有 21 种技巧，包含 X-Chain、XY 链、AIC、强制链，链会画在盘面上。
-- 6 种玩法：标准、对角线、窗口、中心点、星形、百分号。
+- **序列号**：形如 `C1-0000-03V7`，一个序列号固定对应一道题，在任何设备上结果相同。没有内置题库。
+- **难度**由解题引擎评估：解完整道题必须用到的最难技巧决定等级。
+- **提示**有 25 种技巧，包含 X-Chain、XY 链、AIC、强制链，链会画在盘面上。
+- **玩法**：标准，以及对角线、窗口、中心点、星形、百分号、锯齿、杀手 7 种拓展。
+- **种子站**（`server/`）：扫描编号空间，用网页和 App 实时公布分布，并登记解题署名。
+
+## 序列号
+
+`玩法字母 + 算法版本 - 8 位编码`，编码含 35 位编号（约 343 亿个）和 5 位校验。
+玩法字母：C 标准、D 对角线、W 窗口、M 中心点、A 星形、P 百分号、J 锯齿、K 杀手；
+R 是随机摆放的盘面，不保证有解，只用于统计。
+
+`test/data/golden.txt` 锁定了"序列号 → 题目"。改动出题代码后如果这个测试失败，必须提升
+`SDK_GEN_VERSION`，否则已经发布的序列号会指向别的题。
 
 ## 结构
 
@@ -17,6 +27,7 @@ C 语言算法核心 + Flutter（Material Design 3）界面，支持 Android、i
 | `lib/src/game/` | 对局状态与交互逻辑 |
 | `lib/src/data/` | 设置、存档、成绩、文案 |
 | `lib/src/ui/` | 页面与棋盘绘制 |
+| `server/` | 种子站（Go），见 [server/README.md](server/README.md) |
 | `tool/core_test.c` | C 核心的批量自测（命中率、耗时、正确性） |
 
 ## 运行
@@ -28,6 +39,9 @@ fvm flutter test integration_test -d <设备 id>
 
 # C 核心自测，参数为每个玩法每个难度的题数
 cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test && build/core_test 100
+
+# 正式打包时指定种子站地址（调试版默认连 http://localhost:8787，也可在设置里改）
+fvm flutter build apk --dart-define=SUDOKU_SERVER=https://你的域名
 ```
 
 各平台需要本机的 C 编译器：macOS/iOS 用 Xcode，Android 用 NDK，Windows 用 Visual Studio 的

@@ -7,6 +7,7 @@ import '../game/game_controller.dart';
 import '../game/game_data.dart';
 import 'board.dart';
 import 'new_game.dart';
+import 'sign_panel.dart';
 
 class GamePage extends StatefulWidget {
   const GamePage({super.key, required this.store, required this.game});
@@ -129,6 +130,7 @@ class _GamePageState extends State<GamePage> {
       builder: (ctx) => AlertDialog(
         icon: const Icon(Icons.emoji_events_outlined, size: 40),
         title: const Text('完成！'),
+        scrollable: true,
         content: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -139,6 +141,8 @@ class _GamePageState extends State<GamePage> {
             _statRow(ctx, '平均', formatTime(stats.average)),
             _statRow(ctx, '最慢', formatTime(stats.worst)),
             _statRow(ctx, '使用提示', '${g.hintsUsed} 次'),
+            if (widget.store.serverUrl.isNotEmpty)
+              SignPanel(store: widget.store, game: g),
             if (g.elapsed == stats.best && stats.won > 1)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
@@ -249,6 +253,12 @@ class _GamePageState extends State<GamePage> {
             replace: true,
           );
         }
+      case 'copy':
+        await Clipboard.setData(ClipboardData(text: c.game.serial));
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text('已复制序列号 ${c.game.serial}')));
+        }
       case 'rules':
         _showRules();
     }
@@ -272,8 +282,19 @@ class _GamePageState extends State<GamePage> {
             final g = c.game;
             return Scaffold(
               appBar: AppBar(
-                title: Text(
-                  '${kVariantNames[g.variant]} · ${kLevelNames[g.level]}',
+                title: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${kVariantNames[g.variant]} · ${kLevelNames[g.level]}',
+                    ),
+                    Text(
+                      g.serial,
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ],
                 ),
                 actions: [
                   if (!g.finished)
@@ -306,6 +327,7 @@ class _GamePageState extends State<GamePage> {
                         child: const Text('重新开始'),
                       ),
                       const PopupMenuItem(value: 'new', child: Text('换一题')),
+                      const PopupMenuItem(value: 'copy', child: Text('复制序列号')),
                       const PopupMenuItem(value: 'rules', child: Text('规则说明')),
                     ],
                   ),
@@ -463,7 +485,7 @@ class _GamePageState extends State<GamePage> {
                       grid: g.grid,
                       puzzle: g.puzzle,
                       cand: g.cand,
-                      extraCells: c.extraCells,
+                      rules: g.rules,
                       selected: c.selected,
                       focusDigit: c.hint != null ? 0 : c.focusDigit,
                       peers: store.highlightPeers && c.selected >= 0

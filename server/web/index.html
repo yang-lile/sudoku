@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>数独种子站</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<header>
+  <h1>数独种子站</h1>
+  <p>一个序列号对应唯一一道题。这里按编号逐个扫描，实时公布题目的分布。</p>
+  <p id="status" role="status">正在连接…</p>
+</header>
+<main>
+  <section class="tiles" aria-label="概况">
+    <div class="tile hero"><span>已扫描编号</span><strong id="scanned">—</strong><small id="progress"></small></div>
+    <div class="tile"><span>扫描速度</span><strong id="rate">—</strong><small>个 / 秒</small></div>
+    <div class="tile"><span>已署名的题</span><strong id="signCount">—</strong><small id="signCap"></small></div>
+  </section>
+
+  <section class="card">
+    <h2>今日种子 <small id="date"></small></h2>
+    <div id="daily" class="seeds"></div>
+  </section>
+
+  <section class="card">
+    <h2>查询序列号</h2>
+    <form id="lookup">
+      <input id="serial" aria-label="序列号" placeholder="C1-0000-0000" maxlength="20" autocomplete="off" spellcheck="false">
+      <button>查询</button>
+    </form>
+    <div id="puzzle"></div>
+  </section>
+
+  <section class="card">
+    <h2>标准数独：难度分布</h2>
+    <p>难度由解完整道题必须用到的最难技巧决定。“超纲”指现有 21 种通用技巧解不完，需要试探。</p>
+    <div id="levels" class="bars"></div>
+  </section>
+
+  <section class="card">
+    <h2>标准数独：提示数与难度</h2>
+    <p>每一列是一种提示数，看其中各难度的占比。</p>
+    <div id="givens"></div>
+  </section>
+
+  <section class="card">
+    <h2>标准数独：决定难度的技巧</h2>
+    <div id="techs" class="bars"></div>
+  </section>
+
+  <section class="card">
+    <h2>随机摆放：有没有解</h2>
+    <p>在空盘上随机放一些互不冲突的数字，看它有几个解。数字越多越容易无解，恰好唯一解的极少。</p>
+    <div id="kinds" class="bars"></div>
+    <div id="clues"></div>
+  </section>
+
+  <section class="grid2">
+    <div class="card"><h2>刚扫描的种子</h2><table id="recent"></table></div>
+    <div class="card"><h2>刚扫描的随机盘面</h2><table id="random"></table></div>
+  </section>
+
+  <section class="card">
+    <h2>最近署名</h2>
+    <p>每道题只保留第一位解出者的署名。用时由客户端上报，仅供参考。</p>
+    <table id="signs"></table>
+  </section>
+</main>
+<div id="tip" role="tooltip" hidden></div>
+</body>
+</html>

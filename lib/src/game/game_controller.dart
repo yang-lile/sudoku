@@ -30,7 +30,7 @@ enum HintOutcome {
 
 class GameController extends ChangeNotifier {
   GameController(this.store, this.game) {
-    final houses = SudokuCore.houses(game.variant);
+    final houses = game.rules.houses;
     peers = List.generate(81, (_) => <int>{});
     for (final h in houses) {
       for (final a in h) {
@@ -39,7 +39,15 @@ class GameController extends ChangeNotifier {
         }
       }
     }
-    extraCells = {for (final h in houses.skip(27)) ...h};
+    if (game.rules.isKiller) {
+      for (var a = 0; a < 81; a++) {
+        for (var b = 0; b < 81; b++) {
+          if (a != b && game.rules.cageOf(a) == game.rules.cageOf(b)) {
+            peers[a].add(b);
+          }
+        }
+      }
+    }
     this.houses = houses;
     _refresh();
     elapsed = ValueNotifier(game.elapsed);
@@ -57,7 +65,6 @@ class GameController extends ChangeNotifier {
 
   late final List<List<int>> houses;
   late final List<Set<int>> peers;
-  late final Set<int> extraCells;
   late final ValueNotifier<int> elapsed;
   late final Timer _timer;
 
@@ -101,7 +108,7 @@ class GameController extends ChangeNotifier {
       game.grid[cell] != game.solution[cell];
 
   void _refresh() {
-    conflicts = SudokuCore.conflicts(game.variant, game.grid);
+    conflicts = SudokuCore.conflicts(game.rules, game.grid);
     remaining.fillRange(0, 10, 9);
     for (final d in game.grid) {
       if (d != 0) remaining[d]--;
@@ -258,7 +265,7 @@ class GameController extends ChangeNotifier {
     if (locked) return;
     _clearTransient();
     _push();
-    game.cand = SudokuCore.autoCandidates(game.variant, game.grid);
+    game.cand = SudokuCore.autoCandidates(game.rules, game.grid);
     _changed();
   }
 
@@ -285,7 +292,7 @@ class GameController extends ChangeNotifier {
       return HintOutcome.wrongDigits;
     }
     // 先把缺失或记错的笔记补全
-    final auto = SudokuCore.autoCandidates(game.variant, game.grid);
+    final auto = SudokuCore.autoCandidates(game.rules, game.grid);
     hintFilledNotes = false;
     Uint16List? fixed;
     for (var i = 0; i < 81; i++) {
@@ -300,13 +307,13 @@ class GameController extends ChangeNotifier {
       game.cand = fixed;
       hintFilledNotes = true;
     }
-    var h = SudokuCore.hint(game.variant, game.grid, game.cand);
+    var h = SudokuCore.hint(game.rules, game.grid, game.cand);
     if (h != null && !_sound(h)) {
       // 保险：结论与答案矛盾时，改用重新计算的候选数再找一次
       if (fixed == null) _push();
       game.cand = auto;
       hintFilledNotes = true;
-      h = SudokuCore.hint(game.variant, game.grid, game.cand);
+      h = SudokuCore.hint(game.rules, game.grid, game.cand);
       if (h != null && !_sound(h)) h = null;
     }
     if (h != null) {

@@ -5,7 +5,8 @@ import '../core/sudoku_core.dart';
 /// 一局游戏的全部可存档状态
 class GameData {
   GameData({
-    required this.variant,
+    required this.serial,
+    required this.rules,
     required this.level,
     required this.puzzle,
     required this.solution,
@@ -19,13 +20,18 @@ class GameData {
        cand = cand ?? Uint16List(81);
 
   factory GameData.fromPuzzle(GeneratedPuzzle p) => GameData(
-    variant: p.variant,
+    serial: p.serial,
+    rules: p.rules,
     level: p.level,
     puzzle: p.puzzle,
     solution: p.solution,
   );
 
-  final int variant;
+  final String serial;
+  final Rules rules;
+  int get variant => rules.variant;
+
+  /// 1..5；0 表示超纲（现有技巧解不完）
   final int level;
 
   /// 题面（0 为空）
@@ -47,7 +53,9 @@ class GameData {
   int get filled => grid.where((d) => d != 0).length;
 
   Map<String, dynamic> toJson() => {
+    'serial': serial,
     'variant': variant,
+    if (rules.layout != null) 'layout': rules.layout!.toList(),
     'level': level,
     'puzzle': puzzle.join(),
     'solution': solution.join(),
@@ -75,12 +83,25 @@ class GameData {
     final grid = digits(j['grid']);
     final cand = j['cand'];
     final variant = j['variant'], level = j['level'];
+    final serial = j['serial'], layout = j['layout'];
     if (puzzle == null || solution == null || grid == null) return null;
     if (cand is! List || cand.length != 81) return null;
-    if (variant is! int || variant < 0 || variant > 5) return null;
-    if (level is! int || level < 1 || level > 5) return null;
+    if (variant is! int || variant < 0 || variant >= kPlayableFamilies) {
+      return null;
+    }
+    // 旧版本的存档没有序列号，无法继续
+    if (serial is! String) return null;
+    if (variant >= kJigsaw &&
+        (layout is! List || layout.length != kLayoutSize)) {
+      return null;
+    }
+    if (level is! int || level < 0 || level > 5) return null;
     return GameData(
-      variant: variant,
+      serial: serial,
+      rules: Rules(
+        variant,
+        layout is List ? Uint8List.fromList(layout.cast<int>()) : null,
+      ),
       level: level,
       puzzle: puzzle,
       solution: solution,

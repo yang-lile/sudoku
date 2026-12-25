@@ -4,8 +4,10 @@
  * 结构：
  *   1. 拓扑（区域 / 同区格），支持带额外区域的变体
  *   2. 回溯求解器（数解的个数、随机终盘）
- *   3. 人工技巧引擎（21 种技巧，含链），用于提示和难度评估
- *   4. 出题器（挖空保唯一解，并用技巧引擎把难度引导到目标等级）
+ *   3. 人工技巧引擎（25 种技巧，含链），用于提示和难度评估
+ *   4. 出题器（题族 + 编号唯一确定一道题）
+ *   5. 序列号编解码
+ *   6. 对外接口
  */
 #include "sudoku_core.h"
 
@@ -55,6 +57,10 @@ typedef struct {
   uint8_t nch[81], ch[81][5];    /* 每个格所属的区域 */
   uint8_t np[81], peer[81][40];  /* 每个格的同区格 */
   Bits pb[81];
+  /* 杀手：笼子 */
+  int ncage;
+  uint8_t cage[81], csz[81], csum[81], ccell[81][9];
+  uint16_t cmb[512], cmb_at[10][47]; /* 按（个数, 和）归类的数字组合 */
 } Topo;
 
 static void topo_add(Topo *t, const uint8_t *cells) {
@@ -68,7 +74,40 @@ static void topo_add_box(Topo *t, int r0, int c0) {
   topo_add(t, c);
 }
 
-static void topo_build(Topo *t, int variant) {
+/* 大小为 k、和为 s、且不含 used 中数字的所有组合的并集 */
+static unsigned combo_union(const Topo *t, int k, int s, unsigned used) {
+  unsigned u = 0;
+  int i;
+  if (k < 0 || k > 9 || s < 0 || s > 45) return 0;
+  for (i = t->cmb_at[k][s]; i < t->cmb_at[k][s + 1]; i++)
+    if (!(t->cmb[i] & used)) u |= t->cmb[i];
+  return u;
+}
+
+static void topo_cages(Topo *t, const uint8_t *layout) {
+  int k, s, m, c, n = 0;
+  for (k = 0; k <= 9; k++)
+    for (s = 0; s <= 45; s++) {
+      t->cmb_at[k][s] = (uint16_t)n;
+      for (m = 0; m < 512; m++) {
+        int d, sum = 0;
+        if (pop16((unsigned)m) != k) continue;
+        for (d = 1; d <= 9; d++)
+          if (m & (1 << (d - 1))) sum += d;
+        if (sum == s) t->cmb[n++] = (uint16_t)(m << 1);
+      }
+      t->cmb_at[k][s + 1] = (uint16_t)n;
+    }
+  for (c = 0; c < 81; c++) {
+    int id = layout[c] < 81 ? layout[c] : 80;
+    t->cage[c] = (uint8_t)id;
+    if (t->csz[id] < 9) t->ccell[id][t->csz[id]++] = (uint8_t)c;
+    if (id >= t->ncage) t->ncage = id + 1;
+  }
+  memcpy(t->csum, layout + 81, 81);
+}
+
+static void topo_build(Topo *t, int variant, const uint8_t *layout) {
   static const uint8_t asterisk[9] = {13, 20, 24, 37, 40, 43, 56, 60, 67};
   uint8_t c[9];
   int i, j, h, k;
@@ -83,7 +122,19 @@ static void topo_build(Topo *t, int variant) {
     for (j = 0; j < 9; j++) c[j] = (uint8_t)(j * 9 + i);
     topo_add(t, c);
   }
-  for (i = 0; i < 9; i++) topo_add_box(t, i / 3 * 3, i % 3 * 3);
+  if (variant == SDK_JIGSAW && layout) {
+    uint8_t rc[9][9];
+    int rn[9] = {0};
+    for (i = 0; i < 9; i++)
+      for (j = 0; j < 9; j++) rc[i][j] = (uint8_t)(i * 9 + j);
+    for (i = 0; i < 81; i++) {
+      int id = layout[i] % 9;
+      if (rn[id] < 9) rc[id][rn[id]++] = (uint8_t)i;
+    }
+    for (i = 0; i < 9; i++) topo_add(t, rc[i]);
+  } else {
+    for (i = 0; i < 9; i++) topo_add_box(t, i / 3 * 3, i % 3 * 3);
+  }
   switch (variant) {
     case SDK_DIAGONAL:
       for (i = 0; i < 9; i++) c[i] = (uint8_t)(i * 10);
@@ -129,6 +180,17 @@ static void topo_build(Topo *t, int variant) {
         }
       }
     }
+  if (variant == SDK_KILLER && layout) {
+    topo_cages(t, layout);
+    for (i = 0; i < 81; i++)
+      for (j = 0; j < t->csz[t->cage[i]]; j++) {
+        int q = t->ccell[t->cage[i]][j];
+        if (q != i && !bits_get(&t->pb[i], q)) {
+          bits_set(&t->pb[i], q);
+          t->peer[i][t->np[i]++] = (uint8_t)q;
+        }
+      }
+  }
 }
 
 static int in_house(const Topo *t, int cell, int h) {
@@ -167,8 +229,13 @@ typedef struct {
   const Topo *t;
   uint8_t g[81];
   uint16_t used[SDK_MAX_HOUSES];
+  uint16_t cused[81]; /* 杀手：笼内已用数字、剩余和、剩余格数 */
+  int8_t csum[81], cleft[81];
   int count, limit;
-  uint8_t *sol;
+  int prune; /* 计数时额外用排除法剪枝；出题时必须关闭，否则会改变题目 */
+  long nodes, max_nodes; /* max_nodes 为 0 表示不限 */
+  uint8_t *sol; /* 第一个解 */
+  uint8_t *last; /* 最后找到的解（可为空） */
   Rng *rng;
 } BT;
 
@@ -176,13 +243,33 @@ static unsigned bt_cand(const BT *b, int c) {
   unsigned u = 0;
   int k;
   for (k = 0; k < b->t->nch[c]; k++) u |= b->used[b->t->ch[c][k]];
-  return ALL & ~u;
+  u = ALL & ~u;
+  if (b->t->ncage && u) {
+    int g = b->t->cage[c];
+    u &= combo_union(b->t, b->cleft[g], b->csum[g], b->cused[g]);
+  }
+  return u;
+}
+
+static void bt_flip(BT *b, int c, int d, int sign) {
+  int k;
+  for (k = 0; k < b->t->nch[c]; k++) b->used[b->t->ch[c][k]] ^= (uint16_t)BIT(d);
+  if (b->t->ncage) {
+    int g = b->t->cage[c];
+    b->cused[g] ^= (uint16_t)BIT(d);
+    b->csum[g] = (int8_t)(b->csum[g] - sign * d);
+    b->cleft[g] = (int8_t)(b->cleft[g] - sign);
+  }
 }
 
 static void bt_put(BT *b, int c, int d) {
-  int k;
   b->g[c] = (uint8_t)d;
-  for (k = 0; k < b->t->nch[c]; k++) b->used[b->t->ch[c][k]] ^= (uint16_t)BIT(d);
+  bt_flip(b, c, d, 1);
+}
+
+static void bt_unput(BT *b, int c) {
+  bt_flip(b, c, b->g[c], -1);
+  b->g[c] = 0;
 }
 
 /* 载入盘面；给定数字自相冲突时返回 0 */
@@ -190,6 +277,11 @@ static int bt_init(BT *b, const Topo *t, const uint8_t *grid) {
   int c;
   memset(b, 0, sizeof *b);
   b->t = t;
+  for (c = 0; c < t->ncage; c++) {
+    if (t->csum[c] > 45) return 0;
+    b->csum[c] = (int8_t)t->csum[c];
+    b->cleft[c] = (int8_t)t->csz[c];
+  }
   for (c = 0; c < 81; c++) {
     int d = grid ? grid[c] : 0;
     if (d < 0 || d > 9) return 0;
@@ -201,14 +293,41 @@ static int bt_init(BT *b, const Topo *t, const uint8_t *grid) {
   return 1;
 }
 
+/* 找某个区域里只剩一个位置的数字，写入 cell 和 mask。
+ * 返回 0 表示没有，1 表示找到，-1 表示有数字无处可放（此路不通） */
+static int bt_hidden(const BT *b, const uint16_t *cand, int *cell, unsigned *mask) {
+  int h, k, found = 0;
+  for (h = 0; h < b->t->nh; h++) {
+    unsigned once = 0, twice = 0, m;
+    for (k = 0; k < 9; k++) {
+      m = cand[b->t->hc[h][k]];
+      twice |= once & m;
+      once |= m;
+    }
+    if ((once | b->used[h]) != ALL) return -1;
+    m = once & ~twice;
+    if (!m || found) continue;
+    m &= ~(m - 1);
+    for (k = 0; k < 9; k++)
+      if (cand[b->t->hc[h][k]] & m) *cell = b->t->hc[h][k];
+    *mask = m;
+    found = 1;
+  }
+  return found;
+}
+
 static void bt_rec(BT *b) {
+  uint16_t cand[81];
   int c, best = -1, bestn = 10, i, n = 0;
   unsigned bm = 0;
   int ds[9];
+  if (b->max_nodes && ++b->nodes > b->max_nodes) return;
   for (c = 0; c < 81; c++) {
+    cand[c] = 0;
     if (!b->g[c]) {
       unsigned m = bt_cand(b, c);
       int k = pop16(m);
+      cand[c] = (uint16_t)m;
       if (k < bestn) {
         best = c;
         bestn = k;
@@ -219,10 +338,15 @@ static void bt_rec(BT *b) {
   }
   if (best < 0) {
     if (b->count == 0 && b->sol) memcpy(b->sol, b->g, 81);
+    if (b->last) memcpy(b->last, b->g, 81);
     b->count++;
     return;
   }
   if (bestn == 0) return;
+  if (b->prune && bestn > 1) {
+    int r = bt_hidden(b, cand, &best, &bm);
+    if (r < 0) return;
+  }
   for (i = 1; i <= 9; i++)
     if (bm & BIT(i)) ds[n++] = i;
   if (b->rng)
@@ -234,19 +358,34 @@ static void bt_rec(BT *b) {
   for (i = 0; i < n; i++) {
     bt_put(b, best, ds[i]);
     bt_rec(b);
-    bt_put(b, best, ds[i]);
-    b->g[best] = 0;
+    bt_unput(b, best);
     if (b->count >= b->limit) return;
+    if (b->max_nodes && b->nodes > b->max_nodes) return;
   }
 }
 
-static int count_solutions(const Topo *t, const uint8_t *grid, int limit,
-                           uint8_t *solution, Rng *rng) {
+/* max_nodes 非 0 且搜索超限时返回 -1 */
+static int solve_limited(const Topo *t, const uint8_t *grid, int limit, uint8_t *solution,
+                         Rng *rng, long max_nodes) {
   BT b;
   if (!bt_init(&b, t, grid)) return 0;
   b.limit = limit < 1 ? 1 : limit;
   b.sol = solution;
   b.rng = rng;
+  b.max_nodes = max_nodes;
+  bt_rec(&b);
+  if (max_nodes && b.nodes > max_nodes && b.count < b.limit) return -1;
+  return b.count;
+}
+
+/* 数解的个数。结果与搜索顺序无关，所以可以放心剪枝 */
+static int count_solutions(const Topo *t, const uint8_t *grid, int limit,
+                           uint8_t *solution) {
+  BT b;
+  if (!bt_init(&b, t, grid)) return 0;
+  b.limit = limit < 1 ? 1 : limit;
+  b.sol = solution;
+  b.prune = 1;
   bt_rec(&b);
   return b.count;
 }
@@ -683,6 +822,112 @@ static int t_bug(const St *s, Hint *h) {
   return 1;
 }
 
+/* —— 笼子组合（杀手）——
+ * cells 是一组互不相同的格，总和为 sum。枚举所有放得下的组合与排列，
+ * 删掉任何排列都用不到的候选数。 */
+static void cage_dfs(const St *s, const int *cells, int n, int i, unsigned left,
+                     unsigned chosen, uint16_t *allowed, uint8_t *pick) {
+  unsigned m;
+  int k;
+  if (i == n) {
+    for (k = 0; k < n; k++) allowed[k] |= (uint16_t)BIT(pick[k]);
+    return;
+  }
+  for (m = s->c[cells[i]] & left & ~chosen; m; m &= m - 1) {
+    pick[i] = (uint8_t)low_digit(m);
+    cage_dfs(s, cells, n, i + 1, left, chosen | BIT(pick[i]), allowed, pick);
+  }
+}
+
+static int cage_reduce(const St *s, Hint *h, int tech, const uint8_t *cells, int n, int sum) {
+  const Topo *t = s->t;
+  int open[9], m = 0, i, k;
+  unsigned used = 0;
+  uint16_t allowed[9] = {0};
+  uint8_t pick[9];
+  for (i = 0; i < n; i++) {
+    int d = s->g[cells[i]];
+    if (d) {
+      used |= BIT(d);
+      sum -= d;
+    } else {
+      open[m++] = cells[i];
+    }
+  }
+  if (m == 0 || m > 5 || sum < 0 || sum > 45) return 0;
+  if (tech == SDK_T_CAGE) { /* 只看组合：哪些数字可能出现在笼子里 */
+    unsigned u = combo_union(t, m, sum, used);
+    for (i = 0; i < m; i++) allowed[i] = (uint16_t)u;
+  } else {
+    for (k = t->cmb_at[m][sum]; k < t->cmb_at[m][sum + 1]; k++)
+      if (!(t->cmb[k] & used)) cage_dfs(s, open, m, 0, t->cmb[k], 0, allowed, pick);
+  }
+  h_reset(h, tech);
+  for (i = 0; i < m; i++) h_elim(h, open[i], s->c[open[i]] & ~allowed[i]);
+  if (!h->ne) return 0;
+  for (i = 0; i < m; i++)
+    if (s->c[open[i]] & allowed[i]) h_cause(h, open[i], s->c[open[i]] & allowed[i]);
+  return 1;
+}
+
+static int t_cage(const St *s, Hint *h, int tech) {
+  const Topo *t = s->t;
+  int g;
+  for (g = 0; g < t->ncage; g++)
+    if (cage_reduce(s, h, tech, t->ccell[g], t->csz[g], t->csum[g])) return 1;
+  return 0;
+}
+
+/* —— 45 法则（杀手）——每个行 / 列 / 宫的和是 45：
+ * 减去完全落在里面的笼子，剩下的格构成一个"虚拟笼子"；
+ * 若碰到它的笼子只多出一格，那一格的值也随之确定。 */
+static int t_rule45(const St *s, Hint *h, int tech) {
+  const Topo *t = s->t;
+  int i, k, j;
+  if (!t->ncage) return 0;
+  for (i = 0; i < t->nh; i++) {
+    int hh = house_order(i), open = 0, in_sum = 0, all_sum = 0, n = 0, out = 0, out_cell = -1;
+    uint8_t rest[9];
+    for (k = 0; k < 9; k++) {
+      int c = t->hc[hh][k], g = t->cage[c], inside = 0, first = 1;
+      for (j = 0; j < t->csz[g]; j++) {
+        int q = t->ccell[g][j];
+        if (!in_house(t, q, hh)) continue;
+        inside++;
+        if (q < c) first = 0;
+      }
+      if (inside != t->csz[g]) {
+        rest[n++] = (uint8_t)c;
+        open += !s->g[c];
+      }
+      if (!first) continue;
+      all_sum += t->csum[g];
+      if (inside == t->csz[g]) in_sum += t->csum[g];
+      for (j = 0; j < t->csz[g]; j++)
+        if (!in_house(t, t->ccell[g][j], hh)) {
+          out++;
+          out_cell = t->ccell[g][j];
+        }
+    }
+    if ((tech == SDK_T_RULE45 ? open == 1 : open > 1) &&
+        cage_reduce(s, h, tech, rest, n, 45 - in_sum)) {
+      h_house(h, hh);
+      return 1;
+    }
+    if (tech == SDK_T_RULE45 && out == 1 && !s->g[out_cell]) {
+      int d = all_sum - 45;
+      if (d < 1 || d > 9 || !(s->c[out_cell] & BIT(d))) continue;
+      h_reset(h, SDK_T_RULE45);
+      h_elim(h, out_cell, s->c[out_cell] & ~BIT(d));
+      if (!h->ne) continue;
+      h_cause(h, out_cell, BIT(d));
+      h_house(h, hh);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 /* —— 链 ——
  * 节点 = "某格的某候选数为真 / 为假"。
  *   真 → 假（弱链）：同格其他候选、同区域同数字
@@ -875,11 +1120,14 @@ static int tier_of(int tech) {
     case SDK_T_EXTRA_CANDIDATE:
     case SDK_T_HIDDEN_SINGLE:
     case SDK_T_NAKED_SINGLE:
+    case SDK_T_CAGE:
       return 1;
+    case SDK_T_RULE45:
     case SDK_T_LOCKED:
     case SDK_T_NAKED_PAIR:
     case SDK_T_HIDDEN_PAIR:
       return 2;
+    case SDK_T_CAGE_PERM:
     case SDK_T_NAKED_TRIPLE:
     case SDK_T_HIDDEN_TRIPLE:
     case SDK_T_NAKED_QUAD:
@@ -887,6 +1135,7 @@ static int tier_of(int tech) {
     case SDK_T_XWING:
     case SDK_T_XYWING:
       return 3;
+    case SDK_T_VIRTUAL_CAGE:
     case SDK_T_SWORDFISH:
     case SDK_T_JELLYFISH:
     case SDK_T_XYZWING:
@@ -901,18 +1150,21 @@ static int tier_of(int tech) {
 }
 
 static const int16_t kWeight[SDK_T_COUNT] = {
-    0, 0, 1, 2, 12, 15, 20, 30, 40, 50, 60, 45, 70, 90, 50, 60, 65, 65, 80, 85, 120, 160};
+    0, 0, 1, 2, 12, 15, 20, 30, 40, 50, 60, 45, 70, 90, 50, 60, 65, 65, 80, 85, 120, 160, 3, 10, 25, 55};
 
 /* 按由易到难的固定顺序找第一个命中的技巧；只尝试层级 ≤ max_tier 的 */
 static int find_hint(const St *s, Hint *h, int max_tier) {
   if (t_extra(s, h)) return 1;
   if (t_hidden_single(s, h)) return 1;
   if (t_naked_single(s, h)) return 1;
+  if (t_cage(s, h, SDK_T_CAGE)) return 1;
   if (max_tier < 2) return 0;
+  if (t_rule45(s, h, SDK_T_RULE45)) return 1;
   if (t_locked(s, h)) return 1;
   if (t_naked_subset(s, h, 2)) return 1;
   if (t_hidden_subset(s, h, 2)) return 1;
   if (max_tier < 3) return 0;
+  if (t_cage(s, h, SDK_T_CAGE_PERM)) return 1;
   if (t_naked_subset(s, h, 3)) return 1;
   if (t_hidden_subset(s, h, 3)) return 1;
   if (t_fish(s, h, 2)) return 1;
@@ -920,6 +1172,7 @@ static int find_hint(const St *s, Hint *h, int max_tier) {
   if (t_naked_subset(s, h, 4)) return 1;
   if (t_hidden_subset(s, h, 4)) return 1;
   if (max_tier < 4) return 0;
+  if (t_rule45(s, h, SDK_T_VIRTUAL_CAGE)) return 1;
   if (t_wing(s, h, 1)) return 1;
   if (t_fish(s, h, 3)) return 1;
   if (t_unique_rect(s, h)) return 1;
@@ -967,129 +1220,369 @@ static int grade_grid(const Topo *t, const uint8_t *grid, int max_tier, int32_t 
   return grade_state(&s, max_tier, info);
 }
 
-/* ───────────────────────── 4. 对外接口 ───────────────────────── */
+/* ───────────────────────── 4. 出题：题族 + 编号 → 题目 ─────────────────────────
+ * 这一段连同随机数、回溯顺序一起决定了"编号对应哪道题"，
+ * 改动必须增加 SDK_GEN_VERSION。test/golden_test.dart 会锁定结果。 */
 
-int32_t sdk_topology(int32_t variant, uint8_t *houses) {
+static void shuffled_cells(Rng *rng, int *order) {
+  int i;
+  for (i = 0; i < 81; i++) order[i] = i;
+  for (i = 80; i > 0; i--) {
+    int j = rng_int(rng, i + 1), tmp = order[i];
+    order[i] = order[j];
+    order[j] = tmp;
+  }
+}
+
+/* cell 的第 k 个（上右下左）相邻格，出界返回 -1 */
+static int neighbor(int cell, int k) {
+  int r = cell / 9 + (k == 2) - (k == 0), c = cell % 9 + (k == 1) - (k == 3);
+  return r < 0 || r > 8 || c < 0 || c > 8 ? -1 : r * 9 + c;
+}
+
+static int region_connected(const uint8_t *map, int id) {
+  int stack[81], n = 0, seen = 0, total = 0, i, k;
+  uint8_t mark[81] = {0};
+  for (i = 0; i < 81; i++)
+    if (map[i] == id) {
+      if (!total) {
+        stack[n++] = i;
+        mark[i] = 1;
+      }
+      total++;
+    }
+  while (n) {
+    int c = stack[--n];
+    seen++;
+    for (k = 0; k < 4; k++) {
+      int q = neighbor(c, k);
+      if (q >= 0 && map[q] == id && !mark[q]) {
+        mark[q] = 1;
+        stack[n++] = q;
+      }
+    }
+  }
+  return seen == total;
+}
+
+/* 锯齿宫：从 3×3 宫出发，反复在相邻两宫之间交换一格，保持连通 */
+static void make_jigsaw(Rng *rng, uint8_t *layout) {
+  int i, done = 0;
+  memset(layout, 0, SDK_LAYOUT_SIZE);
+  for (i = 0; i < 81; i++) layout[i] = (uint8_t)(i / 27 * 3 + i % 9 / 3);
+  for (i = 0; i < 4000 && done < 40; i++) {
+    int a = rng_int(rng, 81), b = neighbor(a, rng_int(rng, 4)), c = rng_int(rng, 81);
+    int ra, rb;
+    if (b < 0 || layout[a] == layout[b]) continue;
+    ra = layout[a];
+    rb = layout[b];
+    if (layout[c] != rb) continue;
+    layout[a] = (uint8_t)rb;
+    layout[c] = (uint8_t)ra;
+    if (region_connected(layout, ra) && region_connected(layout, rb)) {
+      done++;
+    } else {
+      layout[a] = (uint8_t)ra;
+      layout[c] = (uint8_t)rb;
+    }
+  }
+}
+
+/* 杀手笼子：随机生长，笼内数字不重复，大小 1..5 */
+static void make_cages(Rng *rng, const uint8_t *sol, uint8_t *layout) {
+  static const uint8_t sizes[20] = {2, 2, 2, 2, 2, 3, 3, 3, 3, 3, 3, 3, 4, 4, 4, 4, 4, 5, 5, 5};
+  int order[81], i, id = 0;
+  memset(layout, 0, SDK_LAYOUT_SIZE);
+  memset(layout, 0xFF, 81);
+  shuffled_cells(rng, order);
+  for (i = 0; i < 81; i++) {
+    int cells[5], n = 1, want = sizes[rng_int(rng, 20)], sum;
+    unsigned used;
+    if (layout[order[i]] != 0xFF) continue;
+    cells[0] = order[i];
+    layout[cells[0]] = (uint8_t)id;
+    used = BIT(sol[cells[0]]);
+    sum = sol[cells[0]];
+    while (n < want) {
+      int opt[20], m = 0, j, k;
+      for (j = 0; j < n; j++)
+        for (k = 0; k < 4; k++) {
+          int q = neighbor(cells[j], k);
+          if (q >= 0 && layout[q] == 0xFF && !(used & BIT(sol[q]))) opt[m++] = q;
+        }
+      if (!m) break;
+      k = opt[rng_int(rng, m)];
+      cells[n++] = k;
+      layout[k] = (uint8_t)id;
+      used |= BIT(sol[k]);
+      sum += sol[k];
+    }
+    layout[81 + id++] = (uint8_t)sum;
+  }
+}
+
+/* 各变体"最少保留多少个提示数"的随机区间，让同一题族里有松有紧 */
+static const uint8_t kFloor[SDK_VARIANT_COUNT][2] = {
+    {22, 38}, {16, 34}, {16, 34}, {16, 36}, {16, 36}, {16, 34}, {16, 34}, {0, 6}};
+
+#define UNIQUE_NODES 20000L
+
+static void make_unique(int variant, Rng *rng, Topo *t, uint8_t *puz, uint8_t *sol,
+                        uint8_t *layout) {
+  int order[81], i, givens;
+  int target = kFloor[variant][0] + rng_int(rng, kFloor[variant][1] - kFloor[variant][0] + 1);
+  memset(layout, 0, SDK_LAYOUT_SIZE);
+  if (variant == SDK_KILLER) {
+    topo_build(t, SDK_CLASSIC, 0);
+    solve_limited(t, 0, 1, sol, rng, 0);
+    make_cages(rng, sol, layout);
+    topo_build(t, variant, layout);
+    shuffled_cells(rng, order);
+    memset(puz, 0, 81);
+    for (i = 0; i < target; i++) puz[order[i]] = sol[order[i]];
+    /* 还有别的解时，在两个解不同的格上补一个提示数；搜索超限则随机补 */
+    for (;;) {
+      BT bt;
+      uint8_t first[81], last[81];
+      const uint8_t *other = 0;
+      bt_init(&bt, t, puz);
+      bt.limit = 2;
+      bt.sol = first;
+      bt.last = last;
+      bt.max_nodes = UNIQUE_NODES;
+      bt_rec(&bt);
+      if (bt.count == 1 && bt.nodes <= bt.max_nodes) break;
+      if (bt.count > 0 && memcmp(first, sol, 81)) other = first;
+      if (bt.count > 1 && !other) other = last;
+      for (i = 0; i < 81; i++) {
+        int c = order[i];
+        if (puz[c] || (other && other[c] == sol[c])) continue;
+        puz[c] = sol[c];
+        break;
+      }
+    }
+    return;
+  }
+  for (;;) {
+    if (variant == SDK_JIGSAW) make_jigsaw(rng, layout);
+    topo_build(t, variant, layout);
+    /* 个别锯齿形状没有终盘或极难填满，换一个形状重来 */
+    if (solve_limited(t, 0, 1, sol, rng, variant == SDK_JIGSAW ? 3000L : 0) == 1) break;
+  }
+  memcpy(puz, sol, 81);
+  shuffled_cells(rng, order);
+  givens = 81;
+  for (i = 0; i < 81; i++) {
+    int a = order[i], b = 80 - a, removed = a == b ? 1 : 2;
+    if (!puz[a] || givens - removed < target) continue;
+    puz[a] = 0;
+    puz[b] = 0;
+    if (solve_limited(t, puz, 2, 0, 0, variant == SDK_JIGSAW ? UNIQUE_NODES : 0) == 1) {
+      givens -= removed;
+    } else {
+      puz[a] = sol[a];
+      puz[b] = sol[b];
+    }
+  }
+}
+
+/* 随机摆放：每次挑一个空格，填一个不与已有数字直接冲突的数 */
+static int make_random(Rng *rng, Topo *t, uint8_t *puz, uint8_t *sol) {
+  BT b;
+  int order[81], i, n = 0, target = 16 + rng_int(rng, 17);
+  topo_build(t, SDK_CLASSIC, 0);
+  bt_init(&b, t, 0);
+  shuffled_cells(rng, order);
+  for (i = 0; i < 81 && n < target; i++) {
+    unsigned m = bt_cand(&b, order[i]);
+    int k;
+    if (!m) continue;
+    for (k = rng_int(rng, pop16(m)); k > 0; k--) m &= m - 1;
+    bt_put(&b, order[i], low_digit(m));
+    n++;
+  }
+  memcpy(puz, b.g, 81);
+  return count_solutions(t, puz, SDK_SOLUTION_CAP, sol);
+}
+
+static int make_puzzle(int family, uint64_t number, Topo *t, uint8_t *puz, uint8_t *sol,
+                       uint8_t *layout) {
+  Rng rng;
+  rng_seed(&rng, ((uint64_t)family << 40) ^ number);
+  memset(sol, 0, 81);
+  if (family == SDK_FAMILY_RANDOM) {
+    memset(layout, 0, SDK_LAYOUT_SIZE);
+    return make_random(&rng, t, puz, sol);
+  }
+  make_unique(family, &rng, t, puz, sol, layout);
+  return 1;
+}
+
+/* ───────────────────────── 5. 序列号 ───────────────────────── */
+
+static const char kFamilyLetter[SDK_FAMILY_COUNT + 1] = "CDWMAPJKR";
+/* Crockford base32：不含容易混淆的 I L O U */
+static const char kB32[33] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+
+/* 5 位校验：单个字符输错或相邻两个字符写反时基本都能发现 */
+static unsigned serial_check(int family, uint64_t number) {
+  uint64_t z = (number + 1) * 0x9E3779B97F4A7C15ULL + (uint64_t)family * 0xD1B54A32D192ED03ULL;
+  z ^= z >> 32;
+  z *= 0xBF58476D1CE4E5B9ULL;
+  return (unsigned)(z >> 59);
+}
+
+static int valid_serial(int32_t family, uint64_t number) {
+  return family >= 0 && family < SDK_FAMILY_COUNT && !(number >> SDK_NUMBER_BITS);
+}
+
+int32_t sdk_serial_encode(int32_t family, uint64_t number, char *out) {
+  uint64_t v;
+  int i, p = 0;
+  if (!valid_serial(family, number)) return 0;
+  v = (number << 5) | serial_check(family, number);
+  out[p++] = kFamilyLetter[family];
+  out[p++] = (char)('0' + SDK_GEN_VERSION);
+  for (i = 0; i < 8; i++) {
+    if (i % 4 == 0) out[p++] = '-';
+    out[p++] = kB32[(v >> (35 - 5 * i)) & 31];
+  }
+  out[p] = 0;
+  return 1;
+}
+
+int32_t sdk_serial_decode(const char *text, int32_t *family, uint64_t *number) {
+  char s[10];
+  int n = 0, i, k, fam = -1;
+  uint64_t v = 0;
+  for (; *text; text++) {
+    char ch = *text;
+    if (ch == '-' || ch == ' ') continue;
+    if (n == 10) return 0;
+    if (ch >= 'a' && ch <= 'z') ch = (char)(ch - 32);
+    s[n++] = ch;
+  }
+  if (n != 10) return 0;
+  for (i = 0; i < SDK_FAMILY_COUNT; i++)
+    if (kFamilyLetter[i] == s[0]) fam = i;
+  if (fam < 0 || s[1] < '0' || s[1] > '9') return 0;
+  for (i = 2; i < 10; i++) {
+    char ch = s[i] == 'O' ? '0' : s[i] == 'I' || s[i] == 'L' ? '1' : s[i];
+    for (k = 0; k < 32 && kB32[k] != ch; k++) {
+    }
+    if (k == 32) return 0;
+    v = v << 5 | (uint64_t)k;
+  }
+  if (s[1] != '0' + SDK_GEN_VERSION) return -1;
+  if (serial_check(fam, v >> 5) != (v & 31)) return 0;
+  *family = fam;
+  *number = v >> 5;
+  return 1;
+}
+
+/* ───────────────────────── 6. 对外接口 ───────────────────────── */
+
+int32_t sdk_topology(int32_t variant, const uint8_t *layout, uint8_t *houses) {
   Topo t;
-  topo_build(&t, variant);
+  topo_build(&t, variant, layout);
   if (houses) memcpy(houses, t.hc, (size_t)t.nh * 9);
   return t.nh;
 }
 
-int32_t sdk_count_solutions(int32_t variant, const uint8_t *grid, int32_t limit,
-                            uint8_t *solution) {
+int32_t sdk_count_solutions(int32_t variant, const uint8_t *layout, const uint8_t *grid,
+                            int32_t limit, uint8_t *solution) {
   Topo t;
-  topo_build(&t, variant);
-  return count_solutions(&t, grid, limit, solution, 0);
+  topo_build(&t, variant, layout);
+  return count_solutions(&t, grid, limit, solution);
 }
 
-int32_t sdk_conflicts(int32_t variant, const uint8_t *grid, uint8_t *bad) {
+int32_t sdk_conflicts(int32_t variant, const uint8_t *layout, const uint8_t *grid,
+                      uint8_t *bad) {
   Topo t;
+  uint8_t hit[81] = {0};
   int c, k, n = 0;
-  topo_build(&t, variant);
-  for (c = 0; c < 81; c++) {
-    int hit = 0;
+  topo_build(&t, variant, layout);
+  for (c = 0; c < 81; c++)
     if (grid[c])
-      for (k = 0; k < t.np[c] && !hit; k++) hit = grid[t.peer[c][k]] == grid[c];
-    if (bad) bad[c] = (uint8_t)hit;
-    n += hit;
+      for (k = 0; k < t.np[c] && !hit[c]; k++) hit[c] = grid[t.peer[c][k]] == grid[c];
+  /* 笼子填满但和不对 */
+  for (c = 0; c < t.ncage; c++) {
+    int sum = 0, full = t.csz[c] > 0;
+    for (k = 0; k < t.csz[c]; k++) {
+      int d = grid[t.ccell[c][k]];
+      sum += d;
+      if (!d) full = 0;
+    }
+    if (full && sum != t.csum[c])
+      for (k = 0; k < t.csz[c]; k++) hit[t.ccell[c][k]] = 1;
   }
+  for (c = 0; c < 81; c++) n += hit[c];
+  if (bad) memcpy(bad, hit, 81);
   return n;
 }
 
-void sdk_auto_candidates(int32_t variant, const uint8_t *grid, uint16_t *cand) {
+void sdk_auto_candidates(int32_t variant, const uint8_t *layout, const uint8_t *grid,
+                         uint16_t *cand) {
   Topo t;
   St s;
-  topo_build(&t, variant);
+  topo_build(&t, variant, layout);
   s.t = &t;
   memcpy(s.g, grid, 81);
   st_auto(&s);
   memcpy(cand, s.c, sizeof s.c);
 }
 
-int32_t sdk_grade(int32_t variant, const uint8_t *grid, int32_t *info) {
+int32_t sdk_grade(int32_t variant, const uint8_t *layout, const uint8_t *grid, int32_t *info) {
   Topo t;
-  topo_build(&t, variant);
+  topo_build(&t, variant, layout);
   if (info) memset(info, 0, sizeof(int32_t) * (3 + SDK_T_COUNT));
-  if (count_solutions(&t, grid, 2, 0, 0) != 1) return -1;
+  if (count_solutions(&t, grid, 2, 0) != 1) return -1;
   return grade_grid(&t, grid, 5, info);
 }
 
-int32_t sdk_generate(int32_t variant, int32_t level, uint64_t seed, uint8_t *puzzle,
-                     uint8_t *solution, int32_t *info) {
-  /* 各等级保留的最少提示数区间：低等级不挖到极限，题面更友好 */
-  static const int kMinGivens[6][2] = {{0, 0}, {36, 40}, {30, 34}, {26, 30}, {0, 0}, {0, 0}};
+int32_t sdk_make(int32_t family, uint64_t number, uint8_t *puzzle, uint8_t *solution,
+                 uint8_t *layout) {
   Topo t;
-  Rng rng;
-  uint8_t sol[81], puz[81], bestp[81], bests[81];
-  int attempt, best = 0, bestdiff = 99, max_attempts;
-  topo_build(&t, variant);
-  rng_seed(&rng, seed);
-  if (level < 1) level = 1;
-  if (level > 5) level = 5;
-  max_attempts = level >= 4 ? 80 : 400;
-  memset(bestp, 0, sizeof bestp);
-  memset(bests, 0, sizeof bests);
-  for (attempt = 1; attempt <= max_attempts; attempt++) {
-    int order[81], i, givens = 81, got, diff;
-    int floor_givens = kMinGivens[level][0] +
-                       (kMinGivens[level][1] > kMinGivens[level][0]
-                            ? rng_int(&rng, kMinGivens[level][1] - kMinGivens[level][0] + 1)
-                            : 0);
-    /* 多次没命中目标等级时逐步放宽提示数下限 */
-    floor_givens -= (attempt - 1) / 20;
-    if (floor_givens < 0) floor_givens = 0;
-    if (count_solutions(&t, 0, 1, sol, &rng) < 1) continue;
-    memcpy(puz, sol, 81);
-    for (i = 0; i < 81; i++) order[i] = i;
-    for (i = 80; i > 0; i--) {
-      int j = rng_int(&rng, i + 1), tmp = order[i];
-      order[i] = order[j];
-      order[j] = tmp;
-    }
-    /* 中心对称地成对挖空；每挖一次都要求：仍是唯一解，且用不超过目标层级的
-     * 技巧能解完。这样挖出来的题难度不会超过目标，也一定能给出完整提示。 */
-    for (i = 0; i < 81; i++) {
-      int a = order[i], b = 80 - a, removed;
-      if (!puz[a]) continue;
-      removed = a == b ? 1 : 2;
-      if (givens - removed < floor_givens) continue;
-      puz[a] = 0;
-      puz[b] = 0;
-      if (count_solutions(&t, puz, 2, 0, 0) == 1 && grade_grid(&t, puz, level, 0) > 0) {
-        givens -= removed;
-      } else {
-        puz[a] = sol[a];
-        puz[b] = sol[b];
-      }
-    }
-    got = grade_grid(&t, puz, level, 0);
-    diff = got > level ? got - level : level - got;
-    if (got > 0 && diff < bestdiff) {
-      bestdiff = diff;
-      best = got;
-      memcpy(bestp, puz, 81);
-      memcpy(bests, sol, 81);
-    }
-    if (got == level) break;
-  }
-  if (attempt > max_attempts) attempt = max_attempts;
-  memcpy(puzzle, bestp, 81);
-  memcpy(solution, bests, 81);
-  if (info) {
-    grade_grid(&t, bestp, 5, info);
-    info[3 + SDK_T_COUNT] = attempt;
-  }
-  return best;
+  if (!valid_serial(family, number)) return -1;
+  return make_puzzle(family, number, &t, puzzle, solution, layout);
 }
 
-int32_t sdk_hint(int32_t variant, const uint8_t *grid, const uint16_t *cand, int32_t *out,
-                 int32_t cap) {
+int32_t sdk_find(int32_t family, int32_t level, uint64_t start, int32_t max_tries,
+                 uint64_t *number, uint8_t *puzzle, uint8_t *solution, uint8_t *layout,
+                 int32_t *info) {
+  uint64_t mask = ((uint64_t)1 << SDK_NUMBER_BITS) - 1, best = start & mask;
+  int i, c, bestdiff = 99, got = 0, need = 0;
+  Topo t;
+  if (family < 0 || family >= SDK_VARIANT_COUNT || level < 1 || level > 5) return -1;
+  /* 入门、初级希望题面松一些 */
+  if (family != SDK_KILLER) need = level == 1 ? kFloor[family][1] - 4 : level == 2 ? kFloor[family][1] - 8 : 0;
+  for (i = 0; i < max_tries && bestdiff; i++) {
+    uint64_t n = (start + (uint64_t)i) & mask;
+    int g, diff, givens = 0;
+    make_puzzle(family, n, &t, puzzle, solution, layout);
+    for (c = 0; c < 81; c++) givens += puzzle[c] != 0;
+    /* 只需判断是否恰好为 level：用不超过 level 的技巧解不完就是更难 */
+    g = grade_grid(&t, puzzle, level, 0);
+    diff = g ? (level - g) * 2 : 3;
+    if (diff == 0 && givens < need) diff = 1;
+    if (diff < bestdiff) {
+      bestdiff = diff;
+      best = n;
+    }
+  }
+  *number = best;
+  make_puzzle(family, best, &t, puzzle, solution, layout);
+  got = grade_grid(&t, puzzle, 5, info);
+  return got;
+}
+
+int32_t sdk_hint(int32_t variant, const uint8_t *layout, const uint8_t *grid,
+                 const uint16_t *cand, int32_t *out, int32_t cap) {
   Topo t;
   St s;
   Hint h;
   int c, i, n = 0;
-  topo_build(&t, variant);
+  topo_build(&t, variant, layout);
   s.t = &t;
   for (c = 0; c < 81; c++) {
     s.g[c] = grid[c];

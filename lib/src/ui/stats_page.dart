@@ -85,7 +85,14 @@ class StatsPage extends StatelessWidget {
                               Text('平均', style: head),
                             ]),
                             const Divider(height: 1),
-                            for (var l = 1; l <= 5; l++)
+                            for (final l in [
+                              1,
+                              2,
+                              3,
+                              4,
+                              5,
+                              if (store.statsFor(v, 0).played > 0) 0,
+                            ])
                               () {
                                 final s = store.statsFor(v, l);
                                 return row([

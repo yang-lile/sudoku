@@ -10,6 +10,7 @@ import 'game_page.dart';
 import 'help_page.dart';
 import 'new_game.dart';
 import 'settings_page.dart';
+import 'station_page.dart';
 import 'stats_page.dart';
 
 class HomePage extends StatefulWidget {
@@ -23,6 +24,12 @@ class HomePage extends StatefulWidget {
 
 class _HomePageState extends State<HomePage> {
   static final Uint8List _empty = Uint8List(81);
+
+  /// 玩法缩略图；锯齿和杀手的形状每题不同，用编号 1 的题作示意
+  static final List<Rules> _previews = [
+    for (var v = 0; v < kPlayableFamilies; v++)
+      v < kJigsaw ? Rules(v) : SudokuCore.makeSync(v, 1).rules,
+  ];
   late int variant = widget.store.lastVariant;
   late int level = widget.store.lastLevel;
 
@@ -38,6 +45,11 @@ class _HomePageState extends State<HomePage> {
       appBar: AppBar(
         title: const Text('数独'),
         actions: [
+          IconButton(
+            tooltip: '种子站',
+            icon: const Icon(Icons.public_rounded),
+            onPressed: () => _open(StationPage(store: store)),
+          ),
           IconButton(
             tooltip: '成绩',
             icon: const Icon(Icons.bar_chart_rounded),
@@ -89,12 +101,7 @@ class _HomePageState extends State<HomePage> {
                                           ?.fontFamily,
                                       grid: saved.grid,
                                       puzzle: saved.puzzle,
-                                      extraCells: {
-                                        for (final h in SudokuCore.extraHouses(
-                                          saved.variant,
-                                        ))
-                                          ...h,
-                                      },
+                                      rules: saved.rules,
                                       mini: true,
                                     ),
                                   ),
@@ -132,7 +139,7 @@ class _HomePageState extends State<HomePage> {
                     const SizedBox(height: 8),
                     LayoutBuilder(
                       builder: (context, box) {
-                        final perRow = box.maxWidth >= 520 ? 6 : 3;
+                        final perRow = box.maxWidth >= 600 ? 8 : 4;
                         final w = (box.maxWidth - 8 * (perRow - 1)) / perRow;
                         return Wrap(
                           spacing: 8,
@@ -189,6 +196,15 @@ class _HomePageState extends State<HomePage> {
                       onPressed: () =>
                           startNewGame(context, store, variant, level),
                     ),
+                    const SizedBox(height: 12),
+                    OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        minimumSize: const Size.fromHeight(48),
+                      ),
+                      icon: const Icon(Icons.tag_rounded),
+                      label: const Text('输入序列号'),
+                      onPressed: () => askSerial(context, store),
+                    ),
                   ],
                 ),
               ),
@@ -235,9 +251,7 @@ class _HomePageState extends State<HomePage> {
                             ?.fontFamily,
                         grid: _empty,
                         puzzle: _empty,
-                        extraCells: {
-                          for (final h in SudokuCore.extraHouses(v)) ...h,
-                        },
+                        rules: _previews[v],
                         mini: true,
                       ),
                     ),
