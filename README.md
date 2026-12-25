@@ -28,6 +28,7 @@ R 是随机摆放的盘面，不保证有解，只用于统计。
 | `lib/src/data/` | 设置、存档、成绩、文案 |
 | `lib/src/ui/` | 页面与棋盘绘制 |
 | `server/` | 种子站（Go），见 [server/README.md](server/README.md) |
+| `tool/explain.c` | 打印一道题的完整推导过程（含每条链） |
 | `tool/core_test.c` | C 核心的批量自测（命中率、耗时、正确性） |
 
 ## 运行
