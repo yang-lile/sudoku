@@ -395,6 +395,17 @@ class SudokuCore {
     });
   }
 
+  /// 在后台 isolate 里找提示。最难的题（嵌套网）可能要几百毫秒，不能占用界面线程。
+  static Future<SudokuHint?> hintAsync(
+    Rules rules,
+    Uint8List grid,
+    Uint16List cand,
+  ) {
+    final variant = rules.variant, layout = rules.layout;
+    final g = Uint8List.fromList(grid), c = Uint16List.fromList(cand);
+    return Isolate.run(() => hint(Rules(variant, layout), g, c));
+  }
+
   /// 从题面开始连续应用 steps 步提示，返回此时的盘面和候选数。
   /// 用于技巧示例：引擎是确定的，同一道题每次都会走到同一个局面。
   static ({Uint8List grid, Uint16List cand})? replay(

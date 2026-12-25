@@ -27,6 +27,12 @@ enum HintOutcome {
 
   /// 所有技巧都无法推进，改为直接揭示一格
   revealed,
+
+  /// 正在找上一个提示，这次请求被忽略
+  busy,
+
+  /// 找的过程中盘面变了，结果作废
+  stale,
 }
 
 class GameController extends ChangeNotifier {
@@ -123,6 +129,7 @@ class GameController extends ChangeNotifier {
   }
 
   void _changed({bool save = true}) {
+    _version++;
     _refresh();
     if (save && !game.finished) store.saveGame(game);
     notifyListeners();
@@ -304,8 +311,17 @@ class GameController extends ChangeNotifier {
 
   // ── 提示 ───────────────────────────────────────────────
 
+  /// 盘面每变一次加 1，用来判断后台算出的提示是否已经过时
+  int _version = 0;
+  bool _disposed = false;
+
+  /// 正在后台找提示
+  bool thinking = false;
+
   /// 找下一步。技巧引擎基于笔记工作，所以缺失或记错的笔记会先补全。
-  HintOutcome requestHint() {
+  /// 搜索在后台 isolate 里进行，期间界面照常响应；盘面若被改动，结果作废。
+  Future<HintOutcome> requestHint() async {
+    if (thinking) return HintOutcome.busy;
     _clearTransient();
     final wrong = {
       for (var i = 0; i < 81; i++)
@@ -332,14 +348,27 @@ class GameController extends ChangeNotifier {
       game.cand = fixed;
       hintFilledNotes = true;
     }
-    var h = SudokuCore.hint(game.rules, game.grid, game.cand);
-    if (h != null && !_sound(h)) {
-      // 保险：结论与答案矛盾时，改用重新计算的候选数再找一次
-      if (fixed == null) _push();
-      game.cand = auto;
-      hintFilledNotes = true;
-      h = SudokuCore.hint(game.rules, game.grid, game.cand);
-      if (h != null && !_sound(h)) h = null;
+    final version = _version;
+    thinking = true;
+    notifyListeners();
+    SudokuHint? h;
+    try {
+      h = await SudokuCore.hintAsync(game.rules, game.grid, game.cand);
+      if (!_disposed && version == _version && h != null && !_sound(h)) {
+        // 保险：结论与答案矛盾时，改用重新计算的候选数再找一次
+        if (fixed == null) _push();
+        game.cand = auto;
+        hintFilledNotes = true;
+        h = await SudokuCore.hintAsync(game.rules, game.grid, game.cand);
+        if (h != null && !_sound(h)) h = null;
+      }
+    } finally {
+      thinking = false;
+    }
+    if (_disposed) return HintOutcome.stale;
+    if (version != _version || locked) {
+      notifyListeners();
+      return HintOutcome.stale;
     }
     if (h != null) {
       _setHint(h);
@@ -441,6 +470,7 @@ class GameController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _disposed = true;
     _timer.cancel();
     elapsed.dispose();
     super.dispose();

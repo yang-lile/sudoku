@@ -537,6 +537,7 @@ class _GamePageState extends State<GamePage> {
       String label,
       VoidCallback? onTap, {
       bool selected = false,
+      bool busy = false,
     }) {
       final enabled = onTap != null;
       final fg = !enabled
@@ -566,7 +567,18 @@ class _GamePageState extends State<GamePage> {
                       color: selected ? scheme.secondaryContainer : null,
                       borderRadius: BorderRadius.circular(16),
                     ),
-                    child: Icon(icon, color: fg),
+                    child: busy
+                        ? SizedBox.square(
+                            dimension: 24,
+                            child: Padding(
+                              padding: const EdgeInsets.all(3),
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: scheme.primary,
+                              ),
+                            ),
+                          )
+                        : Icon(icon, color: fg),
                   ),
                   const SizedBox(height: 2),
                   ExcludeSemantics(
@@ -596,7 +608,12 @@ class _GamePageState extends State<GamePage> {
           off ? null : c.toggleNotes,
           selected: c.notesMode,
         ),
-        tool(Icons.lightbulb_outline_rounded, '提示', off ? null : c.requestHint),
+        tool(
+          Icons.lightbulb_outline_rounded,
+          c.thinking ? '思考中' : '提示',
+          off || c.thinking ? null : c.requestHint,
+          busy: c.thinking,
+        ),
       ],
     );
   }

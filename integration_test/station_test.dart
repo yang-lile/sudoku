@@ -39,7 +39,9 @@ void main() {
 
     for (var i = 0; i < 1000 && find.text('完成！').evaluate().isEmpty; i++) {
       await tester.tap(find.text('提示').first);
-      await tester.pump();
+      for (var k = 0; k < 100 && find.text('应用').evaluate().isEmpty; k++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
       await tester.tap(find.text('应用'));
       await tester.pump();
     }

@@ -40,13 +40,31 @@ void main() {
     expect(game.grid[cell], wrong);
 
     // 有错时提示应先指出错误
-    expect(c.requestHint(), HintOutcome.wrongDigits);
+    expect(await c.requestHint(), HintOutcome.wrongDigits);
     expect(c.flagged, {cell});
     c.erase();
 
     final back = GameData.fromJson(store.savedGame!.toJson())!;
     expect(back.grid, game.grid);
     expect(back.puzzle, game.puzzle);
+    c.dispose();
+  });
+
+  test('后台找提示期间盘面被改动，结果作废；重复请求被忽略', () async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.findSync(0, 3, 7));
+    final c = GameController(store, game);
+    final cell = game.grid.indexOf(0);
+    final pending = c.requestHint();
+    expect(c.thinking, isTrue);
+    expect(await c.requestHint(), HintOutcome.busy);
+    c.tapCell(cell);
+    c.enterDigit(game.solution[cell]);
+    expect(await pending, HintOutcome.stale);
+    expect(c.hint, isNull);
+    expect(c.thinking, isFalse);
+    expect(await c.requestHint(), HintOutcome.found);
+    expect(c.hint, isNotNull);
     c.dispose();
   });
 
@@ -61,7 +79,11 @@ void main() {
       c.onFinished = (s) => result = s;
       var guard = 0;
       while (!game.finished) {
-        expect(c.requestHint(), HintOutcome.found, reason: 'level $level');
+        expect(
+          await c.requestHint(),
+          HintOutcome.found,
+          reason: 'level $level',
+        );
         c.applyHint();
         expect(++guard, lessThan(4000));
       }
@@ -126,6 +148,14 @@ void main() {
         expect(find.text('提示'), findsWidgets);
         await tester.tap(find.text('提示').first);
         await tester.pump();
+        // 提示在后台 isolate 里算，界面先显示"思考中"
+        expect(find.text('思考中'), findsOneWidget);
+        for (var i = 0; i < 200 && find.text('应用').evaluate().isEmpty; i++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
+          await tester.pump();
+        }
         expect(find.text('应用'), findsOneWidget);
         expect(tester.takeException(), isNull, reason: '$size 提示卡');
         await tester.tap(find.text('忽略'));
