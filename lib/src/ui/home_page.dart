@@ -8,6 +8,7 @@ import '../data/store.dart';
 import 'board.dart';
 import 'game_page.dart';
 import 'help_page.dart';
+import 'history_page.dart';
 import 'new_game.dart';
 import 'settings_page.dart';
 import 'station_page.dart';
@@ -49,6 +50,11 @@ class _HomePageState extends State<HomePage> {
             tooltip: '种子站',
             icon: const Icon(Icons.public_rounded),
             onPressed: () => _open(StationPage(store: store)),
+          ),
+          IconButton(
+            tooltip: '历史记录',
+            icon: const Icon(Icons.history_rounded),
+            onPressed: () => _open(HistoryPage(store: store)),
           ),
           IconButton(
             tooltip: '成绩',

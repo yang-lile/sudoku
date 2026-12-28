@@ -463,7 +463,7 @@ class GameController extends ChangeNotifier {
     lockedDigit = 0;
     selected = -1;
     store.saveGame(null);
-    final stats = store.recordWin(game.variant, game.level, game.elapsed);
+    final stats = store.recordWin(game);
     notifyListeners();
     onFinished?.call(stats);
   }

@@ -1,10 +1,12 @@
-// 本地持久化：设置、进行中的对局、各玩法各难度的成绩。
+// 本地持久化：设置、进行中的对局、各玩法各难度的成绩、历史记录。
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../core/sudoku_core.dart';
 import '../game/game_data.dart';
+import 'history.dart';
 import 'station.dart';
 
 const List<Color> kSeedColors = [
@@ -87,7 +89,17 @@ class AppStore extends ChangeNotifier {
     lastVariant = (_prefs.getInt('variant') ?? 0).clamp(0, 7);
     serverUrl = _prefs.getString('server') ?? kDefaultServer;
     signature = _prefs.getString('signature') ?? '';
-    lastLevel = (_prefs.getInt('level') ?? 1).clamp(1, 5);
+    lastLevel = (_prefs.getInt('level') ?? 1).clamp(1, kLevelMax);
+    try {
+      final h = _prefs.getString('history');
+      if (h != null) {
+        history = [
+          for (final e in jsonDecode(h) as List) ?HistoryEntry.fromJson(e),
+        ];
+      }
+    } catch (_) {
+      history = [];
+    }
     try {
       final s = _prefs.getString('stats');
       if (s != null) {
@@ -134,17 +146,58 @@ class AppStore extends ChangeNotifier {
     _saveStats();
   }
 
-  /// 记录一次完成并返回更新后的成绩
-  LevelStats recordWin(int variant, int level, int seconds) {
-    final s = _stats.putIfAbsent('$variant-$level', LevelStats.new);
+  /// 记录一次完成：更新成绩，并在历史记录里加一条。返回更新后的成绩。
+  LevelStats recordWin(GameData g) {
+    final seconds = g.elapsed;
+    final s = _stats.putIfAbsent('${g.variant}-${g.level}', LevelStats.new);
     if (s.played == 0) s.played = 1;
+    final record = s.won > 0 && seconds < s.best;
     s.won++;
     s.total += seconds;
     if (s.best == 0 || seconds < s.best) s.best = seconds;
     if (seconds > s.worst) s.worst = seconds;
     _saveStats();
+    history.insert(
+      0,
+      HistoryEntry(
+        serial: g.serial,
+        variant: g.variant,
+        level: g.level,
+        seconds: seconds,
+        mistakes: g.mistakes,
+        hints: g.hintsUsed,
+        at: DateTime.now(),
+        record: record,
+      ),
+    );
+    if (history.length > kHistoryCap)
+      history.removeRange(kHistoryCap, history.length);
+    _saveHistory();
     notifyListeners();
     return s;
+  }
+
+  /// 完成过的对局，最新的在前
+  List<HistoryEntry> history = [];
+
+  void _saveHistory() => _prefs.setString(
+    'history',
+    jsonEncode([for (final e in history) e.toJson()]),
+  );
+
+  /// 在种子站署名成功后，记到最近一次完成这道题的记录上
+  void markSigned(String serial, String name) {
+    final i = history.indexWhere((e) => e.serial == serial);
+    if (i < 0) return;
+    history[i] = history[i].copyWith(signedAs: name);
+    _saveHistory();
+    notifyListeners();
+  }
+
+  void clearHistory() {
+    history = [];
+    _saveHistory();
+    notifyListeners();
   }
 
   void resetStats() {

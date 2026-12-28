@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../data/history.dart';
 import '../data/labels.dart';
 import '../data/store.dart';
 import '../game/game_controller.dart';
@@ -135,6 +136,18 @@ class _GamePageState extends State<GamePage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Text('${kVariantNames[g.variant]} · ${kLevelNames[g.level]}'),
+            const SizedBox(height: 4),
+            Builder(
+              builder: (ctx) {
+                final a = Achievements(widget.store.history, DateTime.now());
+                return Text(
+                  a.streak > 1
+                      ? '这是你完成的第 ${a.solved} 道题，已连续打卡 ${a.streak} 天'
+                      : '这是你完成的第 ${a.solved} 道题',
+                  style: TextStyle(color: Theme.of(ctx).colorScheme.primary),
+                );
+              },
+            ),
             const SizedBox(height: 16),
             _statRow(ctx, '本次用时', formatTime(g.elapsed), strong: true),
             _statRow(ctx, '最快', formatTime(stats.best)),

@@ -58,6 +58,7 @@ class _SignPanelState extends State<SignPanel> {
         seconds: g.elapsed,
         hints: g.hintsUsed > 0,
       );
+      if (r.mine) widget.store.markSigned(g.serial, r.sign.name);
       _done = r.mine
           ? '已署名：${r.sign.name}'
           : '${r.sign.name} 已经先解出这道题（${formatTime(r.sign.seconds)}）';
