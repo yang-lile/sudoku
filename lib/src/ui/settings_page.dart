@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../data/station.dart';
 import '../data/store.dart';
 import 'ask_text.dart';
+import 'theme_preview.dart';
 
 class SettingsPage extends StatelessWidget {
   const SettingsPage({super.key, required this.store});
@@ -28,6 +29,11 @@ class SettingsPage extends StatelessWidget {
               child: ListView(
                 children: [
                   section('外观'),
+                  const ThemePreview(),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+                    child: Text('明暗', style: text.titleSmall),
+                  ),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: SegmentedButton<ThemeMode>(
@@ -48,42 +54,106 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
-                    child: Wrap(
-                      spacing: 12,
-                      children: [
-                        for (var i = 0; i < kSeedColors.length; i++)
-                          Semantics(
-                            button: true,
-                            selected: i == store.seedIndex,
-                            label: '主题色 ${i + 1}',
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: () =>
-                                  store.update(() => store.seedIndex = i),
-                              child: Container(
-                                width: 44,
-                                height: 44,
-                                decoration: BoxDecoration(
-                                  color: kSeedColors[i],
-                                  shape: BoxShape.circle,
-                                  border: Border.all(
-                                    color: i == store.seedIndex
-                                        ? scheme.onSurface
-                                        : Colors.transparent,
-                                    width: 3,
-                                  ),
-                                ),
-                                child: i == store.seedIndex
-                                    ? const Icon(
-                                        Icons.check_rounded,
-                                        color: Colors.white,
-                                      )
-                                    : null,
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                    child: Text('主题色', style: text.titleSmall),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: LayoutBuilder(
+                      builder: (context, box) {
+                        final cols = box.maxWidth >= 600
+                            ? 7
+                            : box.maxWidth >= 300
+                            ? 4
+                            : 3;
+                        final w = (box.maxWidth - 8 * (cols - 1)) / cols;
+                        final b = Theme.of(context).brightness;
+                        ColorScheme preview(Color seed) => AppStore.schemeFor(
+                          seed,
+                          b,
+                          store.schemeStyle,
+                          store.contrast,
+                        );
+                        final sys = store.systemSeed;
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            SizedBox(
+                              width: w,
+                              child: SeedChoice(
+                                name: '系统取色',
+                                subtitle: sys == null ? '此系统不支持' : '随壁纸变化',
+                                preview: sys == null ? null : preview(sys),
+                                selected: store.seedIndex == kSeedSystem,
+                                onTap: sys == null
+                                    ? null
+                                    : () => store.update(
+                                        () => store.seedIndex = kSeedSystem,
+                                      ),
                               ),
                             ),
+                            for (var i = 0; i < kSeedColors.length; i++)
+                              SizedBox(
+                                width: w,
+                                child: SeedChoice(
+                                  name: kSeedNames[i],
+                                  preview: preview(kSeedColors[i]),
+                                  selected: store.seedIndex == i,
+                                  onTap: () =>
+                                      store.update(() => store.seedIndex = i),
+                                ),
+                              ),
+                          ],
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                    child: Text('色彩风格', style: text.titleSmall),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SegmentedButton<int>(
+                      segments: [
+                        for (var i = 0; i < kSchemeStyles.length; i++)
+                          ButtonSegment(
+                            value: i,
+                            label: Text(kSchemeStyles[i].$1),
                           ),
                       ],
+                      selected: {store.schemeStyle},
+                      onSelectionChanged: (s) =>
+                          store.update(() => store.schemeStyle = s.first),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    child: Text(
+                      '柔和：同一色系，安静；鲜明：饱和度更高；多彩：提示与链换成反差更大的颜色，最容易分辨。',
+                      style: text.bodySmall?.copyWith(
+                        color: scheme.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
+                    child: Text('对比度', style: text.titleSmall),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: SegmentedButton<int>(
+                      segments: [
+                        for (var i = 0; i < kContrastLevels.length; i++)
+                          ButtonSegment(
+                            value: i,
+                            label: Text(kContrastLevels[i].$1),
+                          ),
+                      ],
+                      selected: {store.contrast},
+                      onSelectionChanged: (s) =>
+                          store.update(() => store.contrast = s.first),
                     ),
                   ),
                   section('盘面'),

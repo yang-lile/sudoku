@@ -18,6 +18,25 @@ const List<Color> kSeedColors = [
   Color(0xFF7B4FD6),
 ];
 
+const List<String> kSeedNames = ['靛蓝', '青绿', '橄榄', '琥珀', '玫红', '紫罗兰'];
+
+/// 主题色"跟随系统"（安卓 12+ 取壁纸色，桌面系统取强调色）
+const int kSeedSystem = -1;
+
+/// 色彩风格：柔和、鲜明、多彩
+const List<(String, DynamicSchemeVariant)> kSchemeStyles = [
+  ('柔和', DynamicSchemeVariant.tonalSpot),
+  ('鲜明', DynamicSchemeVariant.vibrant),
+  ('多彩', DynamicSchemeVariant.expressive),
+];
+
+/// 对比度
+const List<(String, double)> kContrastLevels = [
+  ('标准', 0.0),
+  ('较高', 0.5),
+  ('最高', 1.0),
+];
+
 /// 某玩法某难度的成绩
 class LevelStats {
   LevelStats({
@@ -61,6 +80,11 @@ class AppStore extends ChangeNotifier {
 
   ThemeMode themeMode = ThemeMode.system;
   int seedIndex = 0;
+  int schemeStyle = 0;
+  int contrast = 0;
+
+  /// 系统提供的主题色；不支持时为 null（运行时取得，不保存）
+  Color? systemSeed;
   bool highlightSame = true;
   bool highlightPeers = true;
   bool showTimer = true;
@@ -76,11 +100,40 @@ class AppStore extends ChangeNotifier {
   final Map<String, LevelStats> _stats = {};
   GameData? savedGame;
 
-  Color get seedColor => kSeedColors[seedIndex % kSeedColors.length];
+  Color get seedColor => seedIndex == kSeedSystem
+      ? systemSeed ?? kSeedColors.first
+      : kSeedColors[seedIndex.clamp(0, kSeedColors.length - 1)];
+
+  /// 由当前设置生成的配色方案
+  ColorScheme scheme(Brightness brightness) =>
+      schemeFor(seedColor, brightness, schemeStyle, contrast);
+
+  static ColorScheme schemeFor(
+    Color seed,
+    Brightness brightness,
+    int style,
+    int contrast,
+  ) => ColorScheme.fromSeed(
+    seedColor: seed,
+    brightness: brightness,
+    dynamicSchemeVariant: kSchemeStyles[style.clamp(0, 2)].$2,
+    contrastLevel: kContrastLevels[contrast.clamp(0, 2)].$2,
+  );
+
+  void setSystemSeed(Color? c) {
+    if (c == systemSeed) return;
+    systemSeed = c;
+    notifyListeners();
+  }
 
   void _load() {
     themeMode = ThemeMode.values[(_prefs.getInt('themeMode') ?? 0).clamp(0, 2)];
-    seedIndex = _prefs.getInt('seed') ?? 0;
+    seedIndex = (_prefs.getInt('seed') ?? 0).clamp(
+      kSeedSystem,
+      kSeedColors.length - 1,
+    );
+    schemeStyle = (_prefs.getInt('schemeStyle') ?? 0).clamp(0, 2);
+    contrast = (_prefs.getInt('contrast') ?? 0).clamp(0, 2);
     highlightSame = _prefs.getBool('hlSame') ?? true;
     highlightPeers = _prefs.getBool('hlPeers') ?? true;
     showTimer = _prefs.getBool('timer') ?? true;
@@ -121,6 +174,8 @@ class AppStore extends ChangeNotifier {
     change();
     _prefs.setInt('themeMode', themeMode.index);
     _prefs.setInt('seed', seedIndex);
+    _prefs.setInt('schemeStyle', schemeStyle);
+    _prefs.setInt('contrast', contrast);
     _prefs.setBool('hlSame', highlightSame);
     _prefs.setBool('hlPeers', highlightPeers);
     _prefs.setBool('timer', showTimer);
@@ -170,8 +225,9 @@ class AppStore extends ChangeNotifier {
         record: record,
       ),
     );
-    if (history.length > kHistoryCap)
+    if (history.length > kHistoryCap) {
       history.removeRange(kHistoryCap, history.length);
+    }
     _saveHistory();
     notifyListeners();
     return s;
