@@ -66,6 +66,7 @@ git tag v1.0.1 && git push origin v1.0.1
 ```
 
 - 版本号取自标签，构建号取自 Actions 运行序号。
+- 种子站地址取自仓库变量 `SUDOKU_SERVER`，不设时正式版需要在设置里手动填写。
 - 安卓发版签名：本地读 `android/key.properties`（不进仓库），CI 读仓库 Secrets
   `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
   两处都没有时退回调试密钥。密钥一旦丢失，已安装的用户无法覆盖升级。

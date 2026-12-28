@@ -1,6 +1,7 @@
 # 发版：推送 v* 标签（如 v1.0.0）后，测试 → 各平台构建 → 创建 GitHub Release 并上传产物。
 # 也可以在 Actions 页面手动运行：只构建、上传为构建产物，不发 Release。
 #
+# 种子站地址：仓库变量 SUDOKU_SERVER（如 https://sudoku.example.com），不设则应用里需手动填写。
 # 需要的仓库 Secrets（安卓签名，缺少时退回调试密钥，发出的 APK 之间无法覆盖升级）：
 #   ANDROID_KEYSTORE_BASE64  发版密钥 release.jks 的 base64
 #   ANDROID_KEYSTORE_PASSWORD / ANDROID_KEY_ALIAS / ANDROID_KEY_PASSWORD
@@ -87,7 +88,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          args="--release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }}"
+          args="--release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }} --dart-define=SUDOKU_SERVER=${{ vars.SUDOKU_SERVER }}"
           flutter build apk $args
           mkdir -p dist
           cp build/app/outputs/flutter-apk/app-release.apk "dist/sudoku-${{ needs.version.outputs.name }}-android.apk"
@@ -112,7 +113,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - run: flutter build linux --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }}
+      - run: flutter build linux --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }} --dart-define=SUDOKU_SERVER=${{ vars.SUDOKU_SERVER }}
       - run: |
           mkdir -p dist
           tar -C build/linux/x64/release/bundle -czf "dist/sudoku-${{ needs.version.outputs.name }}-linux-x64.tar.gz" .
@@ -131,7 +132,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - run: flutter build windows --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }}
+      - run: flutter build windows --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }} --dart-define=SUDOKU_SERVER=${{ vars.SUDOKU_SERVER }}
       - shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
@@ -151,7 +152,7 @@ jobs:
           flutter-version: ${{ env.FLUTTER_VERSION }}
           channel: stable
           cache: true
-      - run: flutter build macos --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }}
+      - run: flutter build macos --release --build-name=${{ needs.version.outputs.name }} --build-number=${{ needs.version.outputs.number }} --dart-define=SUDOKU_SERVER=${{ vars.SUDOKU_SERVER }}
       - run: |
           mkdir -p dist
           app=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
