@@ -53,3 +53,20 @@ fvm flutter build apk --dart-define=SUDOKU_SERVER=https://你的域名
 
 各平台需要本机的 C 编译器：macOS/iOS 用 Xcode，Android 用 NDK，Windows 用 Visual Studio 的
 "使用 C++ 的桌面开发"，Linux 用 clang 或 gcc。
+
+## 发版
+
+推送 `v*` 标签即自动发版（`.github/workflows/release.yml`）：先跑分析、测试和 C 核心的 ASan/UBSan 自测，
+再并行构建 Android（通用 APK 与 arm64 APK）、Windows、macOS、Linux 和种子站服务端（Linux x64），
+全部成功后创建 GitHub Release，附上产物和 `SHA256SUMS.txt`。
+
+```bash
+# 改 pubspec.yaml 的 version 后
+git tag v1.0.1 && git push origin v1.0.1
+```
+
+- 版本号取自标签，构建号取自 Actions 运行序号。
+- 安卓发版签名：本地读 `android/key.properties`（不进仓库），CI 读仓库 Secrets
+  `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
+  两处都没有时退回调试密钥。密钥一旦丢失，已安装的用户无法覆盖升级。
+- macOS 包没有签名和公证，首次打开需要右键 → 打开；iOS 需要开发者证书，没有放进流程。
