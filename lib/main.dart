@@ -41,8 +41,10 @@ class _SudokuAppState extends State<SudokuApp> with WidgetsBindingObserver {
     }
   }
 
-  ThemeData _theme(Brightness brightness) =>
-      ThemeData(useMaterial3: true, colorScheme: widget.store.scheme(brightness));
+  ThemeData _theme(Brightness brightness) => ThemeData(
+    useMaterial3: true,
+    colorScheme: widget.store.scheme(brightness),
+  );
 
   @override
   Widget build(BuildContext context) {

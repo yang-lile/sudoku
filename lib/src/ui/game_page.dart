@@ -6,7 +6,9 @@ import '../data/labels.dart';
 import '../data/store.dart';
 import '../game/game_controller.dart';
 import '../game/game_data.dart';
+import '../game/draft.dart';
 import 'board.dart';
+import 'draft_panel.dart';
 import 'new_game.dart';
 import 'sign_panel.dart';
 
@@ -83,6 +85,13 @@ class _GamePageState extends State<GamePage> {
       }
       if (k == LogicalKeyboardKey.keyY) {
         c.redo();
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (c.drafting) {
+      if (k == LogicalKeyboardKey.escape) {
+        c.toggleDraft();
         return KeyEventResult.handled;
       }
       return KeyEventResult.ignored;
@@ -372,7 +381,9 @@ class _GamePageState extends State<GamePage> {
           const SizedBox(height: 8),
           Expanded(child: Center(child: _board(context))),
           const SizedBox(height: 12),
-          if (c.hint != null || c.flagged.isNotEmpty)
+          if (c.drafting)
+            DraftPanel(c: c)
+          else if (c.hint != null || c.flagged.isNotEmpty)
             _hintCard(context)
           else ...[
             _tools(context),
@@ -394,21 +405,29 @@ class _GamePageState extends State<GamePage> {
           const SizedBox(width: 24),
           SizedBox(
             width: 340,
-            child: Column(
-              children: [
-                _status(context),
-                const SizedBox(height: 16),
-                _tools(context),
-                const SizedBox(height: 16),
-                AspectRatio(
-                  aspectRatio: 1.15,
-                  child: _pad(context, columns: 3),
-                ),
-                const SizedBox(height: 16),
-                if (c.hint != null || c.flagged.isNotEmpty)
-                  Flexible(child: _hintCard(context)),
-              ],
-            ),
+            child: c.drafting
+                ? Column(
+                    children: [
+                      _status(context),
+                      const SizedBox(height: 16),
+                      DraftPanel(c: c),
+                    ],
+                  )
+                : Column(
+                    children: [
+                      _status(context),
+                      const SizedBox(height: 16),
+                      _tools(context),
+                      const SizedBox(height: 16),
+                      AspectRatio(
+                        aspectRatio: 1.15,
+                        child: _pad(context, columns: 3),
+                      ),
+                      const SizedBox(height: 16),
+                      if (c.hint != null || c.flagged.isNotEmpty)
+                        Flexible(child: _hintCard(context)),
+                    ],
+                  ),
           ),
         ],
       ),
@@ -485,10 +504,35 @@ class _GamePageState extends State<GamePage> {
                     8,
                   );
                   _focus.requestFocus();
+                  final draft = c.draft;
+                  if (c.drafting && draft != null) {
+                    final (cell, digit) = candAt(
+                      g.rules,
+                      d.localPosition,
+                      side / 9,
+                      draft.board.cand,
+                    );
+                    draft.tap(digit == 0 ? -1 : candId(cell, digit));
+                    return;
+                  }
                   c.tapCell(row * 9 + col);
                 },
                 child: RepaintBoundary(
                   child: CustomPaint(
+                    foregroundPainter: c.drafting
+                        ? DraftPainter(
+                            scheme: scheme,
+                            rules: g.rules,
+                            links: c.draft!.links,
+                            ok: [
+                              for (final l in c.draft!.links)
+                                c.draft!.checkOf(l).ok,
+                            ],
+                            marks: c.draft!.marks,
+                            anchor: c.draft!.anchor,
+                            faded: c.draft!.result != null,
+                          )
+                        : null,
                     painter: BoardPainter(
                       scheme: scheme,
                       fontFamily: Theme.of(context)
@@ -497,16 +541,19 @@ class _GamePageState extends State<GamePage> {
                           ?.fontFamily,
                       grid: g.grid,
                       puzzle: g.puzzle,
-                      cand: g.cand,
+                      cand: c.drafting ? c.draft!.board.cand : g.cand,
                       rules: g.rules,
-                      selected: c.selected,
-                      focusDigit: c.hint != null ? 0 : c.focusDigit,
-                      peers: store.highlightPeers && c.selected >= 0
+                      selected: c.drafting ? -1 : c.selected,
+                      focusDigit: c.hint != null || c.drafting
+                          ? 0
+                          : c.focusDigit,
+                      peers:
+                          !c.drafting && store.highlightPeers && c.selected >= 0
                           ? c.peers[c.selected]
                           : null,
                       conflicts: c.conflicts,
                       wrong: wrong,
-                      step: c.step,
+                      step: c.drafting ? c.draft!.step : c.step,
                       highlightSame: store.highlightSame,
                     ),
                   ),
@@ -573,7 +620,7 @@ class _GamePageState extends State<GamePage> {
                 children: [
                   Container(
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 16,
+                      horizontal: 10,
                       vertical: 4,
                     ),
                     decoration: BoxDecoration(
@@ -621,6 +668,7 @@ class _GamePageState extends State<GamePage> {
           off ? null : c.toggleNotes,
           selected: c.notesMode,
         ),
+        tool(Icons.gesture_rounded, '草稿', off ? null : c.toggleDraft),
         tool(
           Icons.lightbulb_outline_rounded,
           c.thinking ? '思考中' : '提示',

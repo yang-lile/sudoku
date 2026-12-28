@@ -56,9 +56,8 @@ void main() {
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(SudokuApp(store: store));
-      Navigator.of(
-        tester.element(find.byType(Scaffold).first),
-      ).push(MaterialPageRoute(builder: (_) => SettingsPage(store: store)));
+      Navigator.of(tester.element(find.byType(Scaffold).first))
+          .push(MaterialPageRoute(builder: (_) => SettingsPage(store: store)));
       await tester.pumpAndSettle();
       expect(tester.takeException(), isNull);
       expect(find.text('跟随系统'), findsWidgets);

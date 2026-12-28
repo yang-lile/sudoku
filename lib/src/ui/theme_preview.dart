@@ -38,9 +38,7 @@ class _ThemePreviewState extends State<ThemePreview> {
       marks: h.causes,
       elims: h.eliminations,
       focus: {if (h.chains.isNotEmpty) h.chains.first.first.cell},
-      placed: {
-        if (virtual >= 0) virtual: ex.puzzle.solution[virtual],
-      },
+      placed: {if (virtual >= 0) virtual: ex.puzzle.solution[virtual]},
     );
   }();
 

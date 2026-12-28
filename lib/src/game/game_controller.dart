@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/sudoku_core.dart';
 import '../data/store.dart';
+import 'draft.dart';
 import 'explain.dart';
 import 'game_data.dart';
 
@@ -438,7 +439,76 @@ class GameController extends ChangeNotifier {
     if (!game.finished) store.saveGame(game);
   }
 
+  // ── 推理草稿 ────────────────────────────────────────────
+
+  DraftController? _draft;
+
+  /// 草稿（进过一次草稿模式后就保留，直到换题或重来）
+  DraftController? get draft => _draft;
+  bool drafting = false;
+
+  /// 草稿用的局面：格里有笔记用笔记，没有就用自动候选数
+  DraftBoard _draftBoard() {
+    final auto = SudokuCore.autoCandidates(game.rules, game.grid);
+    final cand = Uint16List(81);
+    for (var i = 0; i < 81; i++) {
+      if (game.grid[i] == 0) {
+        cand[i] = game.cand[i] != 0 ? game.cand[i] : auto[i];
+      }
+    }
+    return DraftBoard(game.rules, Uint8List.fromList(game.grid), cand);
+  }
+
+  void toggleDraft() {
+    if (drafting) {
+      drafting = false;
+      _draft?.anchor = -1;
+      notifyListeners();
+      return;
+    }
+    if (locked) return;
+    _clearTransient();
+    lockedDigit = 0;
+    final d = _draft;
+    if (d == null) {
+      _draft = DraftController(_draftBoard())..addListener(notifyListeners);
+    } else {
+      d.rebase(_draftBoard());
+    }
+    drafting = true;
+    notifyListeners();
+  }
+
+  /// 把草稿推出的结论用到盘面上。结论与答案冲突时（说明笔记里删错了候选数）返回 false。
+  bool applyDerivation(Derivation d) {
+    final draft = _draft;
+    if (locked || draft == null) return false;
+    if ((game.solution[d.cell] == d.digit) != d.place) return false;
+    _push();
+    if (d.place) {
+      _place(d.cell, d.digit);
+    } else {
+      if (game.cand[d.cell] == 0) game.cand[d.cell] = draft.board.cand[d.cell];
+      game.cand[d.cell] &= ~(1 << d.digit);
+    }
+    _changed();
+    _checkFinished();
+    if (game.finished) {
+      drafting = false;
+    } else {
+      draft.rebase(_draftBoard());
+    }
+    return true;
+  }
+
+  void _dropDraft() {
+    _draft?.dispose();
+    _draft = null;
+    drafting = false;
+  }
+
   void restart() {
+    _dropDraft();
     _clearTransient();
     _undo.clear();
     _redo.clear();
@@ -470,6 +540,7 @@ class GameController extends ChangeNotifier {
 
   @override
   void dispose() {
+    _dropDraft();
     _disposed = true;
     _timer.cancel();
     elapsed.dispose();

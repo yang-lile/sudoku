@@ -5,7 +5,37 @@ import 'dart:typed_data';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/sudoku_core.dart';
+import '../game/draft.dart';
 import '../game/explain.dart';
+
+/// 候选数在盘面上的中心（cs 为格子边长）
+Offset candCenter(Rules rules, int cell, int digit, double cs) {
+  final top = rules.isKiller ? cs * 0.23 : 0.0,
+      side = rules.isKiller ? cs * 0.06 : 0.0;
+  final x =
+      cell % 9 * cs + side + ((digit - 1) % 3 + 0.5) * (cs - 2 * side) / 3;
+  final y =
+      cell ~/ 9 * cs + top + ((digit - 1) ~/ 3 + 0.5) * (cs - top - side) / 3;
+  return Offset(x, y);
+}
+
+/// 点在哪个候选数上：返回 (格, 数字)；格内没有候选数时数字为 0。
+/// 只在格内已有的候选数里选离手指最近的，小屏上也容易点中。
+(int, int) candAt(Rules rules, Offset pos, double cs, Uint16List cand) {
+  final col = (pos.dx / cs).floor().clamp(0, 8);
+  final row = (pos.dy / cs).floor().clamp(0, 8);
+  final cell = row * 9 + col;
+  var best = 0, dist = double.infinity;
+  for (var d = 1; d <= 9; d++) {
+    if (cand[cell] & (1 << d) == 0) continue;
+    final e = (candCenter(rules, cell, d, cs) - pos).distanceSquared;
+    if (e < dist) {
+      dist = e;
+      best = d;
+    }
+  }
+  return (cell, best);
+}
 
 class BoardPainter extends CustomPainter {
   BoardPainter({
@@ -70,15 +100,8 @@ class BoardPainter extends CustomPainter {
     return _cache[key] = tp;
   }
 
-  Offset _candCenter(int cell, int digit, double cs) {
-    final top = rules.isKiller ? cs * 0.23 : 0.0,
-        side = rules.isKiller ? cs * 0.06 : 0.0;
-    final x =
-        cell % 9 * cs + side + ((digit - 1) % 3 + 0.5) * (cs - 2 * side) / 3;
-    final y =
-        cell ~/ 9 * cs + top + ((digit - 1) ~/ 3 + 0.5) * (cs - top - side) / 3;
-    return Offset(x, y);
-  }
+  Offset _candCenter(int cell, int digit, double cs) =>
+      candCenter(rules, cell, digit, cs);
 
   /// 杀手的笼子：虚线轮廓，左上角写和
   void _paintCages(Canvas canvas, double cs) {
@@ -355,4 +378,122 @@ class BoardPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(covariant BoardPainter old) => true;
+}
+
+/// 推理草稿：玩家画的链、标记的假设、连线起点。画在盘面之上。
+class DraftPainter extends CustomPainter {
+  DraftPainter({
+    required this.scheme,
+    required this.rules,
+    required this.links,
+    required this.ok,
+    required this.marks,
+    required this.anchor,
+    this.faded = false,
+  });
+
+  final ColorScheme scheme;
+  final Rules rules;
+  final List<DraftLink> links;
+
+  /// 每条链是否成立（与 links 一一对应）
+  final List<bool> ok;
+  final Map<int, bool> marks;
+  final int anchor;
+
+  /// 查看推导结果时，草稿退到背景
+  final bool faded;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cs = size.width / 9, dot = cs * 0.15;
+    final alpha = faded ? 0.3 : 1.0;
+    Offset at(int id) => candCenter(rules, candCell(id), candDigit(id), cs);
+
+    for (var i = 0; i < links.length; i++) {
+      final l = links[i];
+      final color = (ok[i] ? scheme.primary : scheme.error).withValues(
+        alpha: alpha,
+      );
+      final strong = l.kind == LinkKind.strong;
+      final pen = Paint()
+        ..color = color
+        ..strokeWidth = strong ? cs * 0.07 : cs * 0.04
+        ..strokeCap = StrokeCap.round;
+      var a = at(l.a), b = at(l.b);
+      final v = b - a, n = v.distance;
+      if (n < 1) continue;
+      // 线从圆圈边上出发，不压住数字
+      a += v * (dot / n);
+      b -= v * (dot / n);
+      final len = n - 2 * dot;
+      if (strong) {
+        canvas.drawLine(a, b, pen);
+      } else {
+        // 弱链画虚线
+        final dash = cs * 0.12, u = v / n;
+        for (var d = 0.0; d < len; d += dash * 1.8) {
+          canvas.drawLine(a + u * d, a + u * math.min(d + dash, len), pen);
+        }
+      }
+    }
+
+    final ring = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = cs * 0.035;
+    final ends = {
+      for (final l in links) ...[l.a, l.b],
+    };
+    for (final id in ends) {
+      canvas.drawCircle(
+        at(id),
+        dot,
+        ring..color = scheme.primary.withValues(alpha: alpha),
+      );
+    }
+
+    final fill = Paint();
+    marks.forEach((id, on) {
+      final o = at(id);
+      if (on) {
+        // 假设为真：实心
+        canvas.drawCircle(
+          o,
+          dot * 1.1,
+          fill..color = scheme.primary.withValues(alpha: 0.85 * alpha),
+        );
+      } else {
+        // 假设为假：红圈加斜线
+        final pen = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = cs * 0.04
+          ..color = scheme.error.withValues(alpha: alpha);
+        canvas.drawCircle(o, dot * 1.1, pen);
+        canvas.drawLine(
+          o + Offset(-dot * 0.8, dot * 0.8),
+          o + Offset(dot * 0.8, -dot * 0.8),
+          pen,
+        );
+      }
+    });
+
+    if (anchor >= 0) {
+      final o = at(anchor);
+      canvas.drawCircle(
+        o,
+        dot * 1.6,
+        fill..color = scheme.primary.withValues(alpha: 0.25),
+      );
+      canvas.drawCircle(
+        o,
+        dot * 1.15,
+        ring
+          ..color = scheme.primary
+          ..strokeWidth = cs * 0.05,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant DraftPainter old) => true;
 }
