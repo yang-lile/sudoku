@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../game/explain.dart';
 import 'board.dart';
+import 'board_colors.dart';
 import 'example_page.dart';
 
 class ThemePreview extends StatefulWidget {
@@ -48,14 +49,21 @@ class _ThemePreviewState extends State<ThemePreview> {
     final text = Theme.of(context).textTheme;
     final ex = this.ex;
     if (ex == null) return const SizedBox.shrink();
-    Widget legend(Color color, String label, {bool dot = false}) => Row(
+    final k = BoardColors.of(scheme);
+    Widget legend(
+      Color color,
+      String label, {
+      bool dot = false,
+      bool hollow = false,
+    }) => Row(
       mainAxisSize: MainAxisSize.min,
       children: [
         Container(
           width: 14,
           height: 14,
           decoration: BoxDecoration(
-            color: color,
+            color: hollow ? null : color,
+            border: hollow ? Border.all(color: color, width: 1.5) : null,
             shape: dot ? BoxShape.circle : BoxShape.rectangle,
             borderRadius: dot ? null : BorderRadius.circular(3),
           ),
@@ -82,11 +90,11 @@ class _ThemePreviewState extends State<ThemePreview> {
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 8,
       children: [
-        legend(scheme.onSurface, '题面数字'),
-        legend(scheme.primary, '你填的数字'),
-        legend(scheme.tertiary, '提示依据与链', dot: true),
-        legend(scheme.error, '可删去的候选数', dot: true),
-        legend(scheme.secondary, '假设的数'),
+        legend(k.ink, '题面数字'),
+        legend(k.user, '你填的数字'),
+        legend(k.clueFill, '提示依据与链', dot: true),
+        legend(k.bad, '可删去的候选数', dot: true),
+        legend(k.ink.withValues(alpha: 0.55), '假设的数', hollow: true),
       ],
     );
     return Card.outlined(
@@ -172,8 +180,8 @@ class SeedChoice extends StatelessWidget {
                             children: [
                               for (final c in [
                                 p.primary,
-                                p.secondary,
-                                p.tertiary,
+                                p.primaryContainer,
+                                p.secondaryContainer,
                               ])
                                 Expanded(
                                   child: ColoredBox(

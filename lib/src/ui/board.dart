@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/sudoku_core.dart';
 import '../game/draft.dart';
 import '../game/explain.dart';
+import 'board_colors.dart';
 
 /// 候选数在盘面上的中心（cs 为格子边长）
 Offset candCenter(Rules rules, int cell, int digit, double cs) {
@@ -167,6 +168,7 @@ class BoardPainter extends CustomPainter {
       fill..color = scheme.surfaceContainerLowest,
     );
 
+    final k = BoardColors.of(scheme), kc = k;
     final h = step;
     final hintCells = {
       for (final i in h?.houses ?? const <int>[]) ...rules.houses[i],
@@ -174,45 +176,26 @@ class BoardPainter extends CustomPainter {
     for (var c = 0; c < 81; c++) {
       Color? bg;
       if (rules.extraCells.contains(c)) {
-        bg = scheme.tertiaryContainer.withValues(alpha: 0.55);
+        bg = k.tint(k.ink, 0.07);
       }
       if (!mini) {
         if (peers != null && peers!.contains(c)) {
-          bg = Color.alphaBlend(
-            scheme.primary.withValues(alpha: 0.08),
-            bg ?? scheme.surfaceContainerLowest,
-          );
+          bg = Color.alphaBlend(k.ink.withValues(alpha: 0.06), bg ?? k.surface);
         }
         if (highlightSame && focusDigit != 0 && grid[c] == focusDigit) {
-          bg = scheme.primaryContainer;
+          bg = k.tint(k.user, 0.22);
         }
         if (hintCells.contains(c)) {
           bg = Color.alphaBlend(
-            scheme.tertiary.withValues(alpha: 0.14),
-            bg ?? scheme.surfaceContainerLowest,
+            k.clueFill.withValues(alpha: 0.16),
+            bg ?? k.surface,
           );
         }
-        if (c == selected) {
-          bg = Color.alphaBlend(
-            scheme.primary.withValues(alpha: 0.30),
-            scheme.surfaceContainerLowest,
-          );
-        }
-        if (h != null && h.place == c) bg = scheme.tertiaryContainer;
-        if (h != null && h.placed.containsKey(c)) {
-          bg = Color.alphaBlend(
-            scheme.secondary.withValues(alpha: 0.18),
-            bg ?? scheme.surfaceContainerLowest,
-          );
-        }
-        if (h != null && h.bad.contains(c)) bg = scheme.errorContainer;
+        if (c == selected) bg = k.tint(k.user, 0.32);
+        if (h != null && h.place == c) bg = k.tint(k.clueFill, 0.38);
+        if (h != null && h.bad.contains(c)) bg = k.tint(k.bad, 0.22);
         if (conflicts.contains(c) || wrong.contains(c)) {
-          bg = c == selected
-              ? Color.alphaBlend(
-                  scheme.error.withValues(alpha: 0.30),
-                  scheme.errorContainer,
-                )
-              : scheme.errorContainer;
+          bg = k.tint(k.bad, c == selected ? 0.34 : 0.2);
         }
       }
       if (bg != null) canvas.drawRect(cellRect(c), fill..color = bg);
@@ -220,7 +203,7 @@ class BoardPainter extends CustomPainter {
       if (h != null && h.blocked.contains(c)) {
         final r = cellRect(c).deflate(cs * 0.12);
         final pen = Paint()
-          ..color = scheme.error.withValues(alpha: 0.55)
+          ..color = k.bad.withValues(alpha: 0.6)
           ..strokeWidth = cs * 0.04
           ..strokeCap = StrokeCap.round;
         canvas.drawLine(r.topLeft, r.bottomRight, pen);
@@ -237,19 +220,44 @@ class BoardPainter extends CustomPainter {
         final given = puzzle[c] != 0;
         final bad = conflicts.contains(c) || wrong.contains(c);
         final color = bad && !given
-            ? scheme.error
+            ? k.bad
             : given
-            ? scheme.onSurface
-            : scheme.primary;
+            ? k.ink
+            : k.user;
         final tp = _text(d, color, big, given);
         tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
       } else if (h != null && h.place == c) {
-        final tp = _text(h.placeDigit, scheme.tertiary, big, true);
+        final tp = _text(h.placeDigit, k.clue, big, true);
         tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
       } else if (h != null && h.placed.containsKey(c)) {
-        // 分支里假想填上的数字
-        final tp = _text(h.placed[c]!, scheme.secondary, big, false);
+        // 分支里假想填上的数字：中性色加虚线框，不占色相
+        final tp = _text(
+          h.placed[c]!,
+          k.ink.withValues(alpha: 0.75),
+          big,
+          false,
+        );
         tp.paint(canvas, center - Offset(tp.width / 2, tp.height / 2));
+        final box = cellRect(c).deflate(cs * 0.1);
+        final pen = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = cs * 0.03
+          ..color = k.ink.withValues(alpha: 0.55);
+        const n = 6;
+        for (final (a, b) in [
+          (box.topLeft, box.topRight),
+          (box.topRight, box.bottomRight),
+          (box.bottomRight, box.bottomLeft),
+          (box.bottomLeft, box.topLeft),
+        ]) {
+          for (var i = 0; i < n; i++) {
+            canvas.drawLine(
+              Offset.lerp(a, b, (i + 0.2) / n)!,
+              Offset.lerp(a, b, (i + 0.8) / n)!,
+              pen,
+            );
+          }
+        }
       } else if (!mini && cand != null && cand![c] != 0) {
         final m = cand![c];
         final elim = h?.elims[c] ?? 0;
@@ -258,29 +266,29 @@ class BoardPainter extends CustomPainter {
         for (var k = 1; k <= 9; k++) {
           if (m & (1 << k) == 0) continue;
           final o = _candCenter(c, k, cs);
-          Color color = scheme.onSurfaceVariant;
+          Color color = kc.muted;
           if (gone & (1 << k) != 0) {
-            color = scheme.onSurfaceVariant.withValues(alpha: 0.35);
+            color = kc.muted.withValues(alpha: 0.35);
             final tp = _text(k, color, small, false);
             tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
             canvas.drawLine(
               o - Offset(dot, -dot),
               o + Offset(dot, -dot),
               Paint()
-                ..color = scheme.error
-                ..strokeWidth = cs * 0.025,
+                ..color = kc.bad
+                ..strokeWidth = cs * 0.035,
             );
             continue;
           }
           if (elim & (1 << k) != 0) {
-            canvas.drawCircle(o, dot, fill..color = scheme.error);
-            color = scheme.onError;
+            canvas.drawCircle(o, dot, fill..color = kc.bad);
+            color = kc.onBad;
           } else if (cause & (1 << k) != 0) {
-            canvas.drawCircle(o, dot, fill..color = scheme.tertiary);
-            color = scheme.onTertiary;
+            canvas.drawCircle(o, dot, fill..color = kc.clueFill);
+            color = kc.onClue;
           } else if (highlightSame && k == focusDigit) {
-            canvas.drawCircle(o, dot, fill..color = scheme.primary);
-            color = scheme.onPrimary;
+            canvas.drawCircle(o, dot, fill..color = kc.user);
+            color = kc.onUser;
           }
           final tp = _text(k, color, small, false);
           tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
@@ -324,7 +332,7 @@ class BoardPainter extends CustomPainter {
       final pen = Paint()
         ..style = PaintingStyle.stroke
         ..strokeWidth = cs * 0.06
-        ..color = scheme.tertiary;
+        ..color = k.clue;
       for (final c in h.focus) {
         canvas.drawRRect(
           RRect.fromRectAndRadius(
@@ -343,7 +351,7 @@ class BoardPainter extends CustomPainter {
           final a = chain[i], b = chain[i + 1];
           final strong = !a.on && b.on;
           final p = Paint()
-            ..color = scheme.tertiary.withValues(alpha: strong ? 0.95 : 0.7)
+            ..color = k.clue.withValues(alpha: strong ? 1 : 0.8)
             ..strokeWidth = strong ? cs * 0.07 : cs * 0.035
             ..strokeCap = StrokeCap.round;
           canvas.drawLine(
@@ -357,17 +365,12 @@ class BoardPainter extends CustomPainter {
           final ring = Paint()
             ..style = PaintingStyle.stroke
             ..strokeWidth = cs * 0.03
-            ..color = scheme.tertiary;
+            ..color = k.clue;
           canvas.drawCircle(o, dot, ring);
           if (n.on) {
-            canvas.drawCircle(o, dot, fill..color = scheme.tertiary);
+            canvas.drawCircle(o, dot, fill..color = k.clueFill);
           }
-          final tp = _text(
-            n.digit,
-            n.on ? scheme.onTertiary : scheme.tertiary,
-            small,
-            true,
-          );
+          final tp = _text(n.digit, n.on ? k.onClue : k.clue, small, true);
           if (grid[n.cell] == 0) {
             tp.paint(canvas, o - Offset(tp.width / 2, tp.height / 2));
           }
@@ -407,14 +410,13 @@ class DraftPainter extends CustomPainter {
   @override
   void paint(Canvas canvas, Size size) {
     final cs = size.width / 9, dot = cs * 0.15;
+    final k = BoardColors.of(scheme);
     final alpha = faded ? 0.3 : 1.0;
     Offset at(int id) => candCenter(rules, candCell(id), candDigit(id), cs);
 
     for (var i = 0; i < links.length; i++) {
       final l = links[i];
-      final color = (ok[i] ? scheme.primary : scheme.error).withValues(
-        alpha: alpha,
-      );
+      final color = (ok[i] ? k.user : k.bad).withValues(alpha: alpha);
       final strong = l.kind == LinkKind.strong;
       final pen = Paint()
         ..color = color
@@ -448,7 +450,7 @@ class DraftPainter extends CustomPainter {
       canvas.drawCircle(
         at(id),
         dot,
-        ring..color = scheme.primary.withValues(alpha: alpha),
+        ring..color = k.user.withValues(alpha: alpha),
       );
     }
 
@@ -460,14 +462,14 @@ class DraftPainter extends CustomPainter {
         canvas.drawCircle(
           o,
           dot * 1.1,
-          fill..color = scheme.primary.withValues(alpha: 0.85 * alpha),
+          fill..color = k.user.withValues(alpha: 0.85 * alpha),
         );
       } else {
         // 假设为假：红圈加斜线
         final pen = Paint()
           ..style = PaintingStyle.stroke
           ..strokeWidth = cs * 0.04
-          ..color = scheme.error.withValues(alpha: alpha);
+          ..color = k.bad.withValues(alpha: alpha);
         canvas.drawCircle(o, dot * 1.1, pen);
         canvas.drawLine(
           o + Offset(-dot * 0.8, dot * 0.8),
@@ -482,13 +484,13 @@ class DraftPainter extends CustomPainter {
       canvas.drawCircle(
         o,
         dot * 1.6,
-        fill..color = scheme.primary.withValues(alpha: 0.25),
+        fill..color = k.user.withValues(alpha: 0.25),
       );
       canvas.drawCircle(
         o,
         dot * 1.15,
         ring
-          ..color = scheme.primary
+          ..color = k.user
           ..strokeWidth = cs * 0.05,
       );
     }

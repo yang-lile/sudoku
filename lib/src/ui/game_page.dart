@@ -8,6 +8,7 @@ import '../game/game_controller.dart';
 import '../game/game_data.dart';
 import '../game/draft.dart';
 import 'board.dart';
+import 'board_colors.dart';
 import 'draft_panel.dart';
 import 'new_game.dart';
 import 'sign_panel.dart';
@@ -776,7 +777,11 @@ class _GamePageState extends State<GamePage> {
       body = [
         Row(
           children: [
-            Icon(Icons.lightbulb_rounded, color: scheme.tertiary, size: 20),
+            Icon(
+              Icons.lightbulb_rounded,
+              color: BoardColors.of(scheme).clueFill,
+              size: 20,
+            ),
             const SizedBox(width: 8),
             Expanded(
               child: Text(
@@ -802,7 +807,7 @@ class _GamePageState extends State<GamePage> {
         Text(
           step.text,
           style: text.bodyLarge?.copyWith(
-            color: step.conclusion ? scheme.tertiary : null,
+            fontWeight: step.conclusion ? FontWeight.w600 : null,
           ),
         ),
         if (i == 0) ...[

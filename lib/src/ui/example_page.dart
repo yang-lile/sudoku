@@ -114,8 +114,8 @@ class _ExamplePageState extends State<ExamplePage> {
                               Text(
                                 step.text,
                                 style: text.bodyLarge?.copyWith(
-                                  color: step.conclusion
-                                      ? scheme.tertiary
+                                  fontWeight: step.conclusion
+                                      ? FontWeight.w600
                                       : null,
                                 ),
                               ),

@@ -444,7 +444,7 @@ DraftResult deriveDraft(
         text: on.isEmpty && off.isEmpty
             ? '假设 $what：推不出别的结果。'
             : '假设 $what，可以推出 ${on.length} 个数为真'
-                  '（盘面上的浅色数字）、${off.length} 个候选数为假（划掉的）。'
+                  '（虚线框里的数字）、${off.length} 个候选数为假（划掉的）。'
                   '${strong.isEmpty ? '' : '再画几条强链，能推得更远。'}',
       );
     }

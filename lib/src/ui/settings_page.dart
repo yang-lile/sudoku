@@ -68,12 +68,8 @@ class SettingsPage extends StatelessWidget {
                             : 3;
                         final w = (box.maxWidth - 8 * (cols - 1)) / cols;
                         final b = Theme.of(context).brightness;
-                        ColorScheme preview(Color seed) => AppStore.schemeFor(
-                          seed,
-                          b,
-                          store.schemeStyle,
-                          store.contrast,
-                        );
+                        ColorScheme preview(Color seed) =>
+                            AppStore.schemeFor(seed, b, store.contrast);
                         final sys = store.systemSeed;
                         return Wrap(
                           spacing: 8,
@@ -110,28 +106,9 @@ class SettingsPage extends StatelessWidget {
                     ),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 20, 16, 8),
-                    child: Text('色彩风格', style: text.titleSmall),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: SegmentedButton<int>(
-                      segments: [
-                        for (var i = 0; i < kSchemeStyles.length; i++)
-                          ButtonSegment(
-                            value: i,
-                            label: Text(kSchemeStyles[i].$1),
-                          ),
-                      ],
-                      selected: {store.schemeStyle},
-                      onSelectionChanged: (s) =>
-                          store.update(() => store.schemeStyle = s.first),
-                    ),
-                  ),
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
                     child: Text(
-                      '柔和：同一色系，安静；鲜明：饱和度更高；多彩：提示与链换成反差更大的颜色，最容易分辨。',
+                      '主题色只改按钮、标题栏等界面颜色。盘面固定用蓝、琥珀、红三种分得开的颜色（色弱也能区分），其余靠形状区分。',
                       style: text.bodySmall?.copyWith(
                         color: scheme.onSurfaceVariant,
                       ),

@@ -23,13 +23,6 @@ const List<String> kSeedNames = ['靛蓝', '青绿', '橄榄', '琥珀', '玫红
 /// 主题色"跟随系统"（安卓 12+ 取壁纸色，桌面系统取强调色）
 const int kSeedSystem = -1;
 
-/// 色彩风格：柔和、鲜明、多彩
-const List<(String, DynamicSchemeVariant)> kSchemeStyles = [
-  ('柔和', DynamicSchemeVariant.tonalSpot),
-  ('鲜明', DynamicSchemeVariant.vibrant),
-  ('多彩', DynamicSchemeVariant.expressive),
-];
-
 /// 对比度
 const List<(String, double)> kContrastLevels = [
   ('标准', 0.0),
@@ -80,7 +73,6 @@ class AppStore extends ChangeNotifier {
 
   ThemeMode themeMode = ThemeMode.system;
   int seedIndex = 0;
-  int schemeStyle = 0;
   int contrast = 0;
 
   /// 系统提供的主题色；不支持时为 null（运行时取得，不保存）
@@ -106,17 +98,15 @@ class AppStore extends ChangeNotifier {
 
   /// 由当前设置生成的配色方案
   ColorScheme scheme(Brightness brightness) =>
-      schemeFor(seedColor, brightness, schemeStyle, contrast);
+      schemeFor(seedColor, brightness, contrast);
 
   static ColorScheme schemeFor(
     Color seed,
     Brightness brightness,
-    int style,
     int contrast,
   ) => ColorScheme.fromSeed(
     seedColor: seed,
     brightness: brightness,
-    dynamicSchemeVariant: kSchemeStyles[style.clamp(0, 2)].$2,
     contrastLevel: kContrastLevels[contrast.clamp(0, 2)].$2,
   );
 
@@ -132,7 +122,6 @@ class AppStore extends ChangeNotifier {
       kSeedSystem,
       kSeedColors.length - 1,
     );
-    schemeStyle = (_prefs.getInt('schemeStyle') ?? 0).clamp(0, 2);
     contrast = (_prefs.getInt('contrast') ?? 0).clamp(0, 2);
     highlightSame = _prefs.getBool('hlSame') ?? true;
     highlightPeers = _prefs.getBool('hlPeers') ?? true;
@@ -174,7 +163,6 @@ class AppStore extends ChangeNotifier {
     change();
     _prefs.setInt('themeMode', themeMode.index);
     _prefs.setInt('seed', seedIndex);
-    _prefs.setInt('schemeStyle', schemeStyle);
     _prefs.setInt('contrast', contrast);
     _prefs.setBool('hlSame', highlightSame);
     _prefs.setBool('hlPeers', highlightPeers);

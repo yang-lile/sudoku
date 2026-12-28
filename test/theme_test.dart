@@ -7,26 +7,21 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sudoku/main.dart';
 import 'package:sudoku/src/data/store.dart';
+import 'package:sudoku/src/ui/board_colors.dart';
 import 'package:sudoku/src/ui/settings_page.dart';
 
 void main() {
   test('配色设置保存并读回；越界值被夹紧', () async {
-    SharedPreferences.setMockInitialValues({
-      'seed': 99,
-      'schemeStyle': 7,
-      'contrast': -3,
-    });
+    SharedPreferences.setMockInitialValues({'seed': 99, 'contrast': -3});
     var store = await AppStore.open();
     expect(store.seedIndex, kSeedColors.length - 1);
-    expect(store.schemeStyle, 2);
     expect(store.contrast, 0);
     store.update(() {
       store.seedIndex = 2;
-      store.schemeStyle = 1;
       store.contrast = 2;
     });
     store = await AppStore.open();
-    expect((store.seedIndex, store.schemeStyle, store.contrast), (2, 1, 2));
+    expect((store.seedIndex, store.contrast), (2, 2));
   });
 
   test('跟随系统：没有系统色时退回第一个颜色', () async {
@@ -37,15 +32,12 @@ void main() {
     expect(store.seedColor, const Color(0xFF00AA55));
   });
 
-  test('风格与对比度确实改变配色', () {
-    ColorScheme s(int style, int contrast) => AppStore.schemeFor(
-      kSeedColors.first,
-      Brightness.light,
-      style,
-      contrast,
-    );
-    expect(s(0, 0).tertiary, isNot(s(2, 0).tertiary));
+  test('对比度确实改变配色；盘面配色与主题色无关', () {
+    ColorScheme s(int seed, int contrast) =>
+        AppStore.schemeFor(kSeedColors[seed], Brightness.light, contrast);
     expect(s(0, 0).primary, isNot(s(0, 2).primary));
+    expect(BoardColors.of(s(0, 0)).user, BoardColors.of(s(4, 0)).user);
+    expect(BoardColors.of(s(0, 0)).clue, BoardColors.of(s(3, 2)).clue);
   });
 
   for (final width in [320.0, 390.0, 1280.0]) {
@@ -72,9 +64,11 @@ void main() {
       expect(store.seedIndex, 3);
       expect(primary(), isNot(before), reason: '选中后页面立即换色');
 
-      await tester.tap(find.text('多彩'));
+      await tester.ensureVisible(find.text('最高'));
       await tester.pumpAndSettle();
-      expect(store.schemeStyle, 2);
+      await tester.tap(find.text('最高'));
+      await tester.pumpAndSettle();
+      expect(store.contrast, 2);
       expect(tester.takeException(), isNull);
 
       final shot = Platform.environment['THEME_SHOT'];
