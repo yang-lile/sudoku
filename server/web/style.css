@@ -61,6 +61,8 @@ details { margin-top: 8px; } summary { cursor: pointer; color: var(--ink2); font
 .lookup dl { margin: 0; display: grid; grid-template-columns: auto 1fr; gap: 4px 16px; align-content: start; }
 .lookup dt { color: var(--ink2); } .lookup dd { margin: 0; overflow-wrap: anywhere; }
 .board text { fill: var(--ink); font-size: 22px; text-anchor: middle; dominant-baseline: central; }
+.board text.mark { font-size: 13px; font-weight: 700; }
+.board text.out { font-size: 14px; font-weight: 600; }
 .board text.sum { font-size: 9px; fill: var(--ink2); text-anchor: start; dominant-baseline: hanging; }
 @media (max-width: 640px) {
   .tiles { grid-template-columns: 1fr 1fr; } .tile.hero { grid-column: 1 / -1; }

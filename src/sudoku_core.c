@@ -22,6 +22,10 @@
 #define NODE_CELL(n) (((n) >> 1) / 9)
 #define NODE_DIGIT(n) (((n) >> 1) % 9 + 1)
 #define MAXK 96
+#define MAXP 480 /* 二元关系上限 */
+#define MAXI 160 /* 规则清单条目上限 */
+#define CPAIR 28 /* 每格参与的二元关系上限 */
+#define CGEN 6   /* 每格参与的多格约束上限 */
 
 static int pop16(unsigned v) {
   int n = 0;
@@ -57,12 +61,30 @@ typedef struct {
   int variant, nh;
   uint8_t hc[SDK_MAX_HOUSES][9]; /* 每个区域的 9 个格 */
   uint8_t nch[81], ch[81][5];    /* 每个格所属的区域 */
-  uint8_t np[81], peer[81][40];  /* 每个格的同区格 */
+  uint8_t np[81], peer[81][SDK_MAX_PEERS];  /* 每个格的同区格 */
   Bits pb[81];
   /* 杀手：笼子 */
   int ncage;
   uint8_t cage[81], csz[81], csum[81], ccell[81][9];
   uint16_t cmb[512], cmb_at[10][47]; /* 按（个数, 和）归类的数字组合 */
+  /* 规则变体：规则清单解析后的约束 */
+  uint16_t umask[81]; /* 单格限制（奇偶），无限制为 ALL */
+  int npair;          /* 二元关系：两格的数字必须满足某种关系 */
+  uint8_t pc[MAXP][2];
+  int16_t pitem[MAXP];          /* 来自规则清单的哪一条；-1 为全盘规则 */
+  uint16_t prel[MAXP][2][10];   /* prel[p][s][d]：第 s 端为 d 时另一端可填的数字 */
+  uint16_t pposs[MAXP][2];      /* 第 s 端可能填的数字 */
+  uint8_t ncp[81];
+  uint16_t cp[81][CPAIR];       /* 每格参与的二元关系：编号 * 2 + 端 */
+  int nitem;                    /* 规则清单中的条目（画线、点、外提示） */
+  struct {
+    uint8_t kind, n, a, b;
+    uint8_t cells[9];
+    uint16_t p0, p1; /* 拆出的二元关系 [p0, p1) */
+    int8_t gen;      /* 多格约束（箭头、连号、三明治、小杀手）则为 1 */
+  } item[MAXI];
+  uint8_t ncg[81], cg[81][CGEN]; /* 每格参与的多格约束（条目编号） */
+  uint8_t nxp[81], xp[81][8];    /* 区域之外的同区格（无马、无王） */
 } Topo;
 
 static void topo_add(Topo *t, const uint8_t *cells) {
@@ -107,6 +129,238 @@ static void topo_cages(Topo *t, const uint8_t *layout) {
     if (id >= t->ncage) t->ncage = id + 1;
   }
   memcpy(t->csum, layout + 81, 81);
+}
+
+/* —— 规则变体：二元关系与多格约束 —— */
+
+enum { REL_DIFF1, REL_RATIO2, REL_SUM, REL_GE, REL_FAR, REL_NOTCONS };
+
+static int rel_ok(int r, int k, int x, int y) {
+  switch (r) {
+    case REL_DIFF1: return x - y == 1 || y - x == 1;
+    case REL_RATIO2: return x == 2 * y || y == 2 * x;
+    case REL_SUM: return x + y == k;
+    case REL_GE: return y - x >= k; /* 第二格至少比第一格大 k */
+    case REL_FAR: return x - y >= 5 || y - x >= 5;
+    default: return x - y != 1 && y - x != 1;
+  }
+}
+
+static void add_pair(Topo *t, int a, int b, int r, int k, int item) {
+  int x, y, p = t->npair;
+  if (p >= MAXP || a == b || t->ncp[a] >= CPAIR || t->ncp[b] >= CPAIR) return;
+  t->pc[p][0] = (uint8_t)a;
+  t->pc[p][1] = (uint8_t)b;
+  t->pitem[p] = (int16_t)item;
+  for (x = 1; x <= 9; x++)
+    for (y = 1; y <= 9; y++)
+      if (rel_ok(r, k, x, y)) {
+        t->prel[p][0][x] |= (uint16_t)BIT(y);
+        t->prel[p][1][y] |= (uint16_t)BIT(x);
+        t->pposs[p][0] |= (uint16_t)BIT(x);
+        t->pposs[p][1] |= (uint16_t)BIT(y);
+      }
+  t->cp[a][t->ncp[a]++] = (uint16_t)(p * 2);
+  t->cp[b][t->ncp[b]++] = (uint16_t)(p * 2 + 1);
+  t->npair++;
+}
+
+static void add_peer(Topo *t, int a, int b) {
+  if (a == b || bits_get(&t->pb[a], b) || t->np[a] >= SDK_MAX_PEERS || t->nxp[a] >= 8) return;
+  bits_set(&t->pb[a], b);
+  t->peer[a][t->np[a]++] = (uint8_t)b;
+  t->xp[a][t->nxp[a]++] = (uint8_t)b;
+}
+
+/* 解析规则清单。只在出题器写出的清单上运行，但也要经得起任意字节（存档可能损坏）。 */
+static void topo_items(Topo *t, const uint8_t *layout) {
+  const uint8_t *q = layout + SDK_ITEMS_AT, *end = layout + SDK_LAYOUT_SIZE;
+  int a, b, i, j;
+  while (q + 4 <= end && q[0] != SDK_R_END && t->nitem < MAXI) {
+    int kind = q[0], n = q[1], id = t->nitem, ok = n <= 9 && q + 4 + n <= end;
+    for (i = 0; ok && i < n; i++) ok = q[4 + i] < 81;
+    if (!ok || kind >= SDK_R_KIND_COUNT) break;
+    t->item[id].kind = (uint8_t)kind;
+    t->item[id].n = (uint8_t)n;
+    t->item[id].a = q[2];
+    t->item[id].b = q[3];
+    memcpy(t->item[id].cells, q + 4, (size_t)n);
+    t->item[id].p0 = t->item[id].p1 = (uint16_t)t->npair;
+    t->item[id].gen = 0;
+    q += 4 + n;
+    t->nitem++;
+    {
+      const uint8_t *c = t->item[id].cells;
+      switch (kind) {
+        case SDK_R_ANTIKNIGHT:
+        case SDK_R_ANTIKING:
+          for (a = 0; a < 81; a++)
+            for (b = 0; b < 81; b++) {
+              int dr = a / 9 - b / 9, dc = a % 9 - b % 9;
+              dr *= dr;
+              dc *= dc;
+              if (kind == SDK_R_ANTIKNIGHT ? dr + dc == 5 : dr == 1 && dc == 1) add_peer(t, a, b);
+            }
+          break;
+        case SDK_R_NONCONSEC:
+          for (a = 0; a < 81; a++) {
+            if (a % 9 < 8) add_pair(t, a, a + 1, REL_NOTCONS, 0, -1);
+            if (a < 72) add_pair(t, a, a + 9, REL_NOTCONS, 0, -1);
+          }
+          break;
+        case SDK_R_ODD:
+        case SDK_R_EVEN:
+          if (n == 1) t->umask[c[0]] &= kind == SDK_R_ODD ? 0x2AAu : 0x154u;
+          break;
+        case SDK_R_WHITE:
+        case SDK_R_BLACK:
+        case SDK_R_X:
+        case SDK_R_V:
+        case SDK_R_LESS:
+          if (n == 2)
+            add_pair(t, c[0], c[1],
+                     kind == SDK_R_WHITE ? REL_DIFF1 : kind == SDK_R_BLACK ? REL_RATIO2
+                     : kind == SDK_R_LESS ? REL_GE : REL_SUM,
+                     kind == SDK_R_X ? 10 : kind == SDK_R_V ? 5 : 1, id);
+          break;
+        case SDK_R_THERMO: /* 拆成两两之间"后面至少大出距离"，比只看相邻更强 */
+          for (i = 0; i < n; i++)
+            for (j = i + 1; j < n; j++) add_pair(t, c[i], c[j], REL_GE, j - i, id);
+          break;
+        case SDK_R_WHISPER:
+          for (i = 0; i + 1 < n; i++) add_pair(t, c[i], c[i + 1], REL_FAR, 0, id);
+          break;
+        case SDK_R_ARROW:
+        case SDK_R_RENBAN:
+        case SDK_R_SANDWICH:
+        case SDK_R_LITTLEKILLER:
+          t->item[id].gen = 1;
+          for (i = 0; i < n; i++)
+            if (t->ncg[c[i]] < CGEN) t->cg[c[i]][t->ncg[c[i]]++] = (uint8_t)id;
+          break;
+        default:
+          break;
+      }
+      t->item[id].p1 = (uint16_t)t->npair;
+    }
+  }
+}
+
+/* —— 多格约束的可行性：给定每格可填的数字，是否存在满足约束的填法 ——
+ * 只看约束本身，不管格子之间是否同区（同区的不重复由区域保证）。 */
+
+typedef struct {
+  uint64_t lo, hi;
+} Sum128; /* 可达的和：bit k 表示能凑出 k（0..127） */
+
+static Sum128 sum_add(Sum128 r, unsigned dom) {
+  Sum128 o = {0, 0};
+  int v;
+  for (v = 1; v <= 9; v++)
+    if (dom & BIT(v)) {
+      o.lo |= r.lo << v;
+      o.hi |= (r.hi << v) | (r.lo >> (64 - v));
+    }
+  return o;
+}
+
+static int sum_has(Sum128 r, int k) {
+  if (k < 0) return 0;
+  return k < 64 ? (int)((r.lo >> k) & 1u) : k < 128 ? (int)((r.hi >> (k - 64)) & 1u) : 0;
+}
+
+/* 各格互不相同，且恰好用掉 win 里的数字 */
+static int renban_fit(const uint16_t *dom, int n, unsigned win) {
+  uint8_t st[512], nx[512];
+  int i, m, v;
+  memset(st, 0, sizeof st);
+  st[0] = 1;
+  for (i = 0; i < n; i++) {
+    memset(nx, 0, sizeof nx);
+    for (m = 0; m < 512; m++) {
+      unsigned can;
+      if (!st[m]) continue;
+      can = dom[i] & win & ~((unsigned)m << 1);
+      for (v = 1; v <= 9; v++)
+        if (can & BIT(v)) nx[m | (1 << (v - 1))] = 1;
+    }
+    memcpy(st, nx, sizeof st);
+  }
+  return st[(win >> 1) & 511];
+}
+
+static int gen_ok(int kind, int n, int a, const uint16_t *dom) {
+  int i, p, q, s;
+  Sum128 r = {1, 0};
+  for (i = 0; i < n; i++)
+    if (!dom[i]) return 0;
+  switch (kind) {
+    case SDK_R_ARROW:
+      for (i = 1; i < n; i++) r = sum_add(r, dom[i]);
+      for (i = 1; i <= 9; i++)
+        if ((dom[0] & BIT(i)) && sum_has(r, i)) return 1;
+      return 0;
+    case SDK_R_LITTLEKILLER:
+      for (i = 0; i < n; i++) r = sum_add(r, dom[i]);
+      return sum_has(r, a);
+    case SDK_R_RENBAN: {
+      unsigned un = 0, fixed = 0;
+      for (i = 0; i < n; i++) {
+        un |= dom[i];
+        if (pop16(dom[i]) == 1) {
+          if (fixed & dom[i]) return 0; /* 已定的两格重复 */
+          fixed |= dom[i];
+        }
+      }
+      for (s = 1; s + n - 1 <= 9; s++) {
+        unsigned win = ((BIT(s + n) - 1) & ~(BIT(s) - 1)) & ALL;
+        int ok = (un & win) == win && (fixed & ~win) == 0;
+        for (i = 0; i < n && ok; i++) ok = (dom[i] & win) != 0;
+        if (ok && (pop16(fixed) == n || renban_fit(dom, n, win))) return 1;
+      }
+      return 0;
+    }
+    case SDK_R_SANDWICH:
+      if (n != 9) return 1;
+      for (p = 0; p < 9; p++) {
+        if (!(dom[p] & BIT(1))) continue;
+        for (q = 0; q < 9; q++) {
+          int lo = p < q ? p : q, hi = p < q ? q : p, ok = q != p && (dom[q] & BIT(9));
+          r.lo = 1;
+          r.hi = 0;
+          for (i = 0; ok && i < 9; i++) {
+            unsigned d = dom[i] & ~(BIT(1) | BIT(9));
+            if (i == p || i == q) continue;
+            if (!d) ok = 0;
+            else if (i > lo && i < hi) r = sum_add(r, d);
+          }
+          if (ok && sum_has(r, a)) return 1;
+        }
+      }
+      return 0;
+    default:
+      return 1;
+  }
+}
+
+/* 对一条多格约束做"每个候选数是否有支撑"的检查：out[i] 为第 i 格仍可能的数字 */
+static void gen_filter(int kind, int n, int a, const uint16_t *dom, uint16_t *out) {
+  uint16_t d2[9];
+  int i, v;
+  memcpy(d2, dom, sizeof(uint16_t) * (size_t)n);
+  for (i = 0; i < n; i++) {
+    out[i] = 0;
+    if (pop16(dom[i]) == 1) {
+      out[i] = gen_ok(kind, n, a, dom) ? dom[i] : 0;
+      continue;
+    }
+    for (v = 1; v <= 9; v++)
+      if (dom[i] & BIT(v)) {
+        d2[i] = (uint16_t)BIT(v);
+        if (gen_ok(kind, n, a, d2)) out[i] |= (uint16_t)BIT(v);
+      }
+    d2[i] = dom[i];
+  }
 }
 
 static void topo_build(Topo *t, int variant, const uint8_t *layout) {
@@ -193,6 +447,8 @@ static void topo_build(Topo *t, int variant, const uint8_t *layout) {
         }
       }
   }
+  for (i = 0; i < 81; i++) t->umask[i] = ALL;
+  if (variant >= SDK_ANTIKNIGHT && layout) topo_items(t, layout);
 }
 
 static int in_house(const Topo *t, int cell, int h) {
@@ -250,7 +506,40 @@ static unsigned bt_cand(const BT *b, int c) {
     int g = b->t->cage[c];
     u &= combo_union(b->t, b->cleft[g], b->csum[g], b->cused[g]);
   }
+  if (b->t->npair || b->t->nitem) {
+    const Topo *t = b->t;
+    u &= t->umask[c];
+    for (k = 0; k < t->nxp[c]; k++)
+      if (b->g[t->xp[c][k]]) u &= ~BIT(b->g[t->xp[c][k]]);
+    for (k = 0; k < t->ncp[c] && u; k++) {
+      int p = t->cp[c][k] >> 1, sd = t->cp[c][k] & 1, o = t->pc[p][1 - sd];
+      u &= b->g[o] ? t->prel[p][1 - sd][b->g[o]] : t->pposs[p][sd];
+    }
+  }
   return u;
+}
+
+/* 多格约束：刚填了 c 之后，c 所在的每条约束是否还有解（空格按区域排除后的候选数计） */
+static int bt_gen_ok(const BT *b, int c) {
+  const Topo *t = b->t;
+  int k, i;
+  for (k = 0; k < t->ncg[c]; k++) {
+    int id = t->cg[c][k], n = t->item[id].n;
+    uint16_t dom[9];
+    for (i = 0; i < n; i++) {
+      int x = t->item[id].cells[i];
+      if (b->g[x]) {
+        dom[i] = (uint16_t)BIT(b->g[x]);
+      } else {
+        unsigned u = 0;
+        int h;
+        for (h = 0; h < t->nch[x]; h++) u |= b->used[t->ch[x][h]];
+        dom[i] = (uint16_t)(ALL & ~u & t->umask[x]);
+      }
+    }
+    if (!gen_ok(t->item[id].kind, n, t->item[id].a, dom)) return 0;
+  }
+  return 1;
 }
 
 static void bt_flip(BT *b, int c, int d, int sign) {
@@ -292,6 +581,8 @@ static int bt_init(BT *b, const Topo *t, const uint8_t *grid) {
       bt_put(b, c, d);
     }
   }
+  for (c = 0; c < 81; c++)
+    if (t->ncg[c] && !bt_gen_ok(b, c)) return 0;
   return 1;
 }
 
@@ -359,7 +650,7 @@ static void bt_rec(BT *b) {
     }
   for (i = 0; i < n; i++) {
     bt_put(b, best, ds[i]);
-    bt_rec(b);
+    if (!b->t->ncg[best] || bt_gen_ok(b, best)) bt_rec(b);
     bt_unput(b, best);
     if (b->count >= b->limit) return;
     if (b->max_nodes && b->nodes > b->max_nodes) return;
@@ -1478,12 +1769,66 @@ static int t_net(const St *s, Hint *h, int depth) {
 }
 
 /* 技巧 → 难度层级（1..5） */
+/* —— 规则排除：一条变体规则（线、点、外提示）容不下的候选数 ——
+ * 逐条检查规则清单：每个候选数都要能在这条规则内找到配合的填法，否则删去。
+ * hint.digit 写入条目序号，界面据此高亮那条线 / 那个点。 */
+static unsigned st_dom(const St *s, int c) { return s->g[c] ? BIT(s->g[c]) : s->c[c]; }
+
+static int rule_pair(const St *s, Hint *h, int p) {
+  const Topo *t = s->t;
+  int k;
+  for (k = 0; k < 2; k++) {
+    int x = t->pc[p][k], y = t->pc[p][1 - k], v;
+    unsigned dy = st_dom(s, y), bad = 0;
+    if (s->g[x]) continue;
+    for (v = 1; v <= 9; v++)
+      if ((s->c[x] & BIT(v)) && !(t->prel[p][k][v] & dy)) bad |= BIT(v);
+    h_elim(h, x, bad);
+  }
+  return h->ne;
+}
+
+static int t_rule(const St *s, Hint *h) {
+  const Topo *t = s->t;
+  int id, i, p;
+  for (id = 0; id < t->nitem; id++) {
+    int n = t->item[id].n;
+    const uint8_t *cells = t->item[id].cells;
+    h_reset(h, SDK_T_RULE);
+    h->digit = id;
+    if (n == 0) { /* 全盘规则：逐对给出，依据只有这两格 */
+      for (p = t->item[id].p0; p < t->item[id].p1; p++)
+        if (rule_pair(s, h, p)) {
+          h_cause(h, t->pc[p][0], s->g[t->pc[p][0]] ? 0 : s->c[t->pc[p][0]]);
+          h_cause(h, t->pc[p][1], s->g[t->pc[p][1]] ? 0 : s->c[t->pc[p][1]]);
+          return 1;
+        }
+      continue;
+    }
+    if (n == 1 && !s->g[cells[0]]) h_elim(h, cells[0], s->c[cells[0]] & ~t->umask[cells[0]]);
+    for (p = t->item[id].p0; p < t->item[id].p1; p++) rule_pair(s, h, p);
+    if (t->item[id].gen) {
+      uint16_t dom[9], out[9];
+      for (i = 0; i < n; i++) dom[i] = (uint16_t)st_dom(s, cells[i]);
+      gen_filter(t->item[id].kind, n, t->item[id].a, dom, out);
+      for (i = 0; i < n; i++)
+        if (!s->g[cells[i]]) h_elim(h, cells[i], dom[i] & ~out[i]);
+    }
+    if (h->ne) {
+      for (i = 0; i < n; i++) h_cause(h, cells[i], s->g[cells[i]] ? 0 : s->c[cells[i]]);
+      return 1;
+    }
+  }
+  return 0;
+}
+
 static int tier_of(int tech) {
   switch (tech) {
     case SDK_T_EXTRA_CANDIDATE:
     case SDK_T_HIDDEN_SINGLE:
     case SDK_T_NAKED_SINGLE:
     case SDK_T_CAGE:
+    case SDK_T_RULE:
       return 1;
     case SDK_T_RULE45:
     case SDK_T_LOCKED:
@@ -1519,13 +1864,14 @@ static int tier_of(int tech) {
 
 static const int16_t kWeight[SDK_T_COUNT] = {
     0, 0, 1, 2, 12, 15, 20, 30, 40, 50, 60, 45, 70, 90, 50, 60, 65, 65, 80, 85, 120, 160, 3, 10, 25, 55,
-    200, 220, 220, 400};
+    200, 220, 220, 400, 3};
 
 /* 按由易到难的固定顺序找第一个命中的技巧；只尝试层级 ≤ max_tier 的 */
 static int find_hint(const St *s, Hint *h, int max_tier) {
   if (t_extra(s, h)) return 1;
   if (t_hidden_single(s, h)) return 1;
   if (t_naked_single(s, h)) return 1;
+  if (t_rule(s, h)) return 1;
   if (t_cage(s, h, SDK_T_CAGE)) return 1;
   if (max_tier < 2) return 0;
   if (t_rule45(s, h, SDK_T_RULE45)) return 1;
@@ -1694,16 +2040,238 @@ static void make_cages(Rng *rng, const uint8_t *sol, uint8_t *layout) {
 }
 
 /* 各变体"最少保留多少个提示数"的随机区间，让同一题族里有松有紧 */
+/* 挖空后保留的提示数范围（下限, 上限）；下标 8 是随机盘面，不用 */
 static const uint8_t kFloor[SDK_VARIANT_COUNT][2] = {
-    {22, 38}, {16, 34}, {16, 34}, {16, 36}, {16, 36}, {16, 34}, {16, 34}, {0, 6}};
+    {22, 38}, {16, 34}, {16, 34}, {16, 36}, {16, 36}, {16, 34}, {16, 34}, {0, 6},
+    {0, 0},   {14, 32}, {14, 32}, {4, 28},  {12, 32}, {6, 30},  {10, 32}, {6, 30},
+    {6, 30},  {8, 30},  {4, 28},  {8, 30},  {0, 24},  {8, 30}};
+
+/* —— 规则变体出题：先有终盘，再从终盘里"长"出成立的线、点和外提示 —— */
+
+typedef struct {
+  uint8_t *lay;
+  int at;
+  uint8_t used[81]; /* 已被某条线占用的格（线之间不共用格子） */
+} Items;
+
+static void items_put(Items *it, int kind, int a, int b, const int *cells, int n) {
+  int i;
+  if (it->at + 4 + n >= SDK_LAYOUT_SIZE) return; /* 末尾始终留一个 0 作结束 */
+  it->lay[it->at++] = (uint8_t)kind;
+  it->lay[it->at++] = (uint8_t)n;
+  it->lay[it->at++] = (uint8_t)a;
+  it->lay[it->at++] = (uint8_t)b;
+  for (i = 0; i < n; i++) it->lay[it->at++] = (uint8_t)cells[i];
+}
+
+/* 沿八邻格随机走一条线，每一步都要让规则在终盘上成立。成功返回格数，否则 0。 */
+static int walk_line(Rng *rng, const uint8_t *sol, const uint8_t *used, int kind, int want,
+                     int *cells) {
+  int n = 1, sum = 0, lo, hi, i;
+  int start = rng_int(rng, 81);
+  if (used[start]) return 0;
+  cells[0] = start;
+  lo = hi = sol[start];
+  while (n < want) {
+    int opts[8], no = 0, dr, dc, r = cells[n - 1] / 9, c = cells[n - 1] % 9;
+    for (dr = -1; dr <= 1; dr++)
+      for (dc = -1; dc <= 1; dc++) {
+        int q = (r + dr) * 9 + c + dc, v, ok = 1;
+        if ((!dr && !dc) || r + dr < 0 || r + dr > 8 || c + dc < 0 || c + dc > 8 || used[q]) continue;
+        for (i = 0; i < n && ok; i++) ok = cells[i] != q;
+        if (!ok) continue;
+        v = sol[q];
+        switch (kind) {
+          case SDK_R_THERMO: ok = v > sol[cells[n - 1]]; break;
+          case SDK_R_WHISPER: ok = v - sol[cells[n - 1]] >= 5 || sol[cells[n - 1]] - v >= 5; break;
+          case SDK_R_RENBAN:
+            for (i = 0; i < n && ok; i++) ok = sol[cells[i]] != v;
+            ok = ok && (v > hi ? v : hi) - (v < lo ? v : lo) < want;
+            break;
+          case SDK_R_ARROW: ok = sum + v <= sol[start]; break;
+          default: break;
+        }
+        if (ok) opts[no++] = q;
+      }
+    if (!no) break;
+    i = opts[rng_int(rng, no)];
+    cells[n++] = i;
+    if (kind == SDK_R_ARROW) sum += sol[i];
+    if (sol[i] < lo) lo = sol[i];
+    if (sol[i] > hi) hi = sol[i];
+    if (kind == SDK_R_ARROW && sum == sol[start]) break;
+  }
+  if (kind == SDK_R_ARROW) return n >= 3 && sum == sol[start] ? n : 0;
+  if (kind == SDK_R_RENBAN) return n >= 3 && hi - lo == n - 1 ? n : 0;
+  return n >= 3 ? n : 0;
+}
+
+static void make_lines(Rng *rng, const uint8_t *sol, Items *it, int kind) {
+  int lines = 5 + rng_int(rng, 4), tries, got = 0, cells[9], i;
+  for (tries = 0; tries < 3000 && got < lines; tries++) {
+    int want = kind == SDK_R_ARROW ? 4 : kind == SDK_R_RENBAN ? 3 + rng_int(rng, 4) : 3 + rng_int(rng, 5);
+    int n = walk_line(rng, sol, it->used, kind, want, cells);
+    if (!n) continue;
+    for (i = 0; i < n; i++) it->used[cells[i]] = 1;
+    items_put(it, kind, 0, 0, cells, n);
+    got++;
+  }
+}
+
+/* 两格标记（黑白点、XV、不等号）：遍历上下左右相邻的格对，成立的按概率标出 */
+static void make_marks(Rng *rng, const uint8_t *sol, Items *it, int variant) {
+  int a, k;
+  for (a = 0; a < 81; a++)
+    for (k = 0; k < 2; k++) {
+      int b = k ? a + 9 : a + 1, x = sol[a], y, cells[2], kind = 0, pct = 0;
+      if (k ? a >= 72 : a % 9 == 8) continue;
+      y = sol[b];
+      cells[0] = a;
+      cells[1] = b;
+      if (variant == SDK_KROPKI) {
+        int w = x - y == 1 || y - x == 1, bl = x == 2 * y || y == 2 * x;
+        if (w && bl) kind = rng_int(rng, 2) ? SDK_R_WHITE : SDK_R_BLACK;
+        else if (w) kind = SDK_R_WHITE;
+        else if (bl) kind = SDK_R_BLACK;
+        pct = 60;
+      } else if (variant == SDK_XV) {
+        kind = x + y == 10 ? SDK_R_X : x + y == 5 ? SDK_R_V : 0;
+        pct = 80;
+      } else {
+        kind = SDK_R_LESS;
+        pct = 40;
+        if (x > y) {
+          cells[0] = b;
+          cells[1] = a;
+        }
+      }
+      if (kind && rng_int(rng, 100) < pct) items_put(it, kind, 0, 0, cells, 2);
+    }
+}
+
+static void make_outside(Rng *rng, const uint8_t *sol, Items *it, int variant) {
+  int cells[9], i, k;
+  if (variant == SDK_SANDWICH) {
+    for (k = 0; k < 18; k++) {
+      int p1 = -1, p9 = -1, sum = 0;
+      for (i = 0; i < 9; i++) {
+        cells[i] = k < 9 ? k * 9 + i : i * 9 + k - 9;
+        if (sol[cells[i]] == 1) p1 = i;
+        if (sol[cells[i]] == 9) p9 = i;
+      }
+      for (i = (p1 < p9 ? p1 : p9) + 1; i < (p1 < p9 ? p9 : p1); i++) sum += sol[cells[i]];
+      if (rng_int(rng, 100) < 75) items_put(it, SDK_R_SANDWICH, sum, 0, cells, 9);
+    }
+    return;
+  }
+  { /* 小杀手：从盘外沿斜线射入。同一条斜线只取一个方向，至少 3 格 */
+    int cand[64][3], nc = 0, want = 7 + rng_int(rng, 5), d;
+    for (d = 0; d < 4; d++) {
+      int dr = d < 2 ? 1 : -1, dc = d % 2 ? -1 : 1, r, c;
+      for (r = 0; r < 9; r++)
+        for (c = 0; c < 9; c++) {
+          int n = 0, rr = r, cc = c;
+          if (r - dr >= 0 && r - dr <= 8 && c - dc >= 0 && c - dc <= 8) continue; /* 起点要挨着盘边 */
+          while (rr >= 0 && rr <= 8 && cc >= 0 && cc <= 8) {
+            n++;
+            rr += dr;
+            cc += dc;
+          }
+          /* 反方向那一条与它相同：只保留从上方射入（dr = 1）的，或横穿时保留起点在左边的 */
+          if (n < 3 || n > 8 || dr < 0) continue;
+          cand[nc][0] = r * 9 + c;
+          cand[nc][1] = d;
+          cand[nc++][2] = n;
+        }
+    }
+    uint8_t spot[121] = {0}; /* 盘外 11×11 的位置，一处只放一个提示 */
+    for (k = 0; k < want && nc > 0; k++) {
+      int j = rng_int(rng, nc), r = cand[j][0] / 9, c = cand[j][0] % 9, d = cand[j][1];
+      int dr = d < 2 ? 1 : -1, dc = d % 2 ? -1 : 1, n = cand[j][2], sum = 0, rev = rng_int(rng, 2);
+      int r0 = rev ? r + (n - 1) * dr : r, c0 = rev ? c + (n - 1) * dc : c;
+      int at = (r0 - (rev ? -dr : dr) + 1) * 11 + c0 - (rev ? -dc : dc) + 1;
+      if (spot[at]) {
+        k--;
+      } else {
+        spot[at] = 1;
+        for (i = 0; i < n; i++) {
+          cells[rev ? n - 1 - i : i] = (r + i * dr) * 9 + c + i * dc;
+          sum += sol[(r + i * dr) * 9 + c + i * dc];
+        }
+        items_put(it, SDK_R_LITTLEKILLER, sum, 0, cells, n);
+      }
+      cand[j][0] = cand[nc - 1][0];
+      cand[j][1] = cand[nc - 1][1];
+      cand[j][2] = cand[nc - 1][2];
+      nc--;
+    }
+  }
+}
+
+static void make_rules(int variant, Rng *rng, Topo *t, uint8_t *sol, uint8_t *layout) {
+  Items it;
+  int i;
+  memset(&it, 0, sizeof it);
+  it.lay = layout;
+  it.at = SDK_ITEMS_AT;
+  if (variant <= SDK_NONCONSEC) {
+    items_put(&it, variant == SDK_ANTIKNIGHT ? SDK_R_ANTIKNIGHT
+                   : variant == SDK_ANTIKING ? SDK_R_ANTIKING : SDK_R_NONCONSEC, 0, 0, 0, 0);
+    topo_build(t, variant, layout);
+    while (solve_limited(t, 0, 1, sol, rng, 200000L) != 1) {
+    }
+    return;
+  }
+  topo_build(t, SDK_CLASSIC, 0);
+  solve_limited(t, 0, 1, sol, rng, 0);
+  switch (variant) {
+    case SDK_ODDEVEN: {
+      int order[81], k = 10 + rng_int(rng, 7);
+      shuffled_cells(rng, order);
+      for (i = 0; i < k; i++) items_put(&it, sol[order[i]] % 2 ? SDK_R_ODD : SDK_R_EVEN, 0, 0, order + i, 1);
+      break;
+    }
+    case SDK_KROPKI:
+    case SDK_XV:
+    case SDK_INEQUALITY:
+      make_marks(rng, sol, &it, variant);
+      break;
+    case SDK_THERMO: make_lines(rng, sol, &it, SDK_R_THERMO); break;
+    case SDK_ARROW: make_lines(rng, sol, &it, SDK_R_ARROW); break;
+    case SDK_WHISPER: make_lines(rng, sol, &it, SDK_R_WHISPER); break;
+    case SDK_RENBAN: make_lines(rng, sol, &it, SDK_R_RENBAN); break;
+    default: make_outside(rng, sol, &it, variant); break;
+  }
+  topo_build(t, variant, layout);
+}
 
 #define UNIQUE_NODES 20000L
+#define RULE_NODES 40000L
 
 static void make_unique(int variant, Rng *rng, Topo *t, uint8_t *puz, uint8_t *sol,
                         uint8_t *layout) {
   int order[81], i, givens;
   int target = kFloor[variant][0] + rng_int(rng, kFloor[variant][1] - kFloor[variant][0] + 1);
   memset(layout, 0, SDK_LAYOUT_SIZE);
+  if (variant >= SDK_ANTIKNIGHT) {
+    make_rules(variant, rng, t, sol, layout);
+    memcpy(puz, sol, 81);
+    shuffled_cells(rng, order);
+    givens = 81;
+    for (i = 0; i < 81; i++) {
+      int a = order[i], b = 80 - a, removed = a == b ? 1 : 2;
+      if (!puz[a] || givens - removed < target) continue;
+      puz[a] = 0;
+      puz[b] = 0;
+      if (solve_limited(t, puz, 2, 0, 0, RULE_NODES) == 1) {
+        givens -= removed;
+      } else {
+        puz[a] = sol[a];
+        puz[b] = sol[b];
+      }
+    }
+    return;
+  }
   if (variant == SDK_KILLER) {
     topo_build(t, SDK_CLASSIC, 0);
     solve_limited(t, 0, 1, sol, rng, 0);
@@ -1792,7 +2360,7 @@ static int make_puzzle(int family, uint64_t number, Topo *t, uint8_t *puz, uint8
 
 /* ───────────────────────── 5. 序列号 ───────────────────────── */
 
-static const char kFamilyLetter[SDK_FAMILY_COUNT + 1] = "CDWMAPJKR";
+static const char kFamilyLetter[SDK_FAMILY_COUNT + 1] = "CDWMAPJKRNGFEBXQTVHZSY";
 /* Crockford base32：不含容易混淆的 I L O U */
 static const char kB32[33] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -1861,6 +2429,16 @@ int32_t sdk_topology(int32_t variant, const uint8_t *layout, uint8_t *houses) {
   return t.nh;
 }
 
+void sdk_peers(int32_t variant, const uint8_t *layout, uint8_t *out, uint8_t *n) {
+  Topo t;
+  int c;
+  topo_build(&t, variant, layout);
+  for (c = 0; c < 81; c++) {
+    n[c] = t.np[c];
+    memcpy(out + c * SDK_MAX_PEERS, t.peer[c], t.np[c]);
+  }
+}
+
 int32_t sdk_count_solutions(int32_t variant, const uint8_t *layout, const uint8_t *grid,
                             int32_t limit, uint8_t *solution) {
   Topo t;
@@ -1887,6 +2465,24 @@ int32_t sdk_conflicts(int32_t variant, const uint8_t *layout, const uint8_t *gri
     }
     if (full && sum != t.csum[c])
       for (k = 0; k < t.csz[c]; k++) hit[t.ccell[c][k]] = 1;
+  }
+  /* 规则变体：奇偶、二元关系，以及填满的多格约束 */
+  for (c = 0; c < 81; c++)
+    if (grid[c] && !(t.umask[c] & BIT(grid[c]))) hit[c] = 1;
+  for (c = 0; c < t.npair; c++) {
+    int a = t.pc[c][0], b = t.pc[c][1];
+    if (grid[a] && grid[b] && !(t.prel[c][0][grid[a]] & BIT(grid[b]))) hit[a] = hit[b] = 1;
+  }
+  for (c = 0; c < t.nitem; c++) {
+    uint16_t dom[9];
+    int full = t.item[c].gen;
+    for (k = 0; k < t.item[c].n && full; k++) {
+      int d = grid[t.item[c].cells[k]];
+      dom[k] = (uint16_t)BIT(d);
+      full = d > 0 && d <= 9;
+    }
+    if (full && !gen_ok(t.item[c].kind, t.item[c].n, t.item[c].a, dom))
+      for (k = 0; k < t.item[c].n; k++) hit[t.item[c].cells[k]] = 1;
   }
   for (c = 0; c < 81; c++) n += hit[c];
   if (bad) memcpy(bad, hit, 81);
@@ -1925,7 +2521,9 @@ int32_t sdk_find(int32_t family, int32_t level, uint64_t start, int32_t max_trie
   uint64_t mask = ((uint64_t)1 << SDK_NUMBER_BITS) - 1, best = start & mask;
   int i, c, bestdiff = 99, got = 0, need = 0;
   Topo t;
-  if (family < 0 || family >= SDK_VARIANT_COUNT || level < 1 || level > SDK_LEVEL_MAX) return -1;
+  if (family < 0 || family >= SDK_VARIANT_COUNT || family == SDK_FAMILY_RANDOM || level < 1 ||
+      level > SDK_LEVEL_MAX)
+    return -1;
   /* 入门、初级希望题面松一些 */
   if (family != SDK_KILLER) need = level == 1 ? kFloor[family][1] - 4 : level == 2 ? kFloor[family][1] - 8 : 0;
   for (i = 0; i < max_tries && bestdiff; i++) {

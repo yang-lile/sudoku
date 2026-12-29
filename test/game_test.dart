@@ -112,7 +112,7 @@ void main() {
   });
 
   test('杀手与锯齿存档往返，旧存档被忽略', () async {
-    for (final v in [kJigsaw, kKiller]) {
+    for (final v in [kJigsaw, kKiller, kArrow, kSandwich]) {
       final game = GameData.fromPuzzle(SudokuCore.makeSync(v, 5));
       final back = GameData.fromJson(game.toJson())!;
       expect(back.serial, game.serial);
@@ -125,11 +125,20 @@ void main() {
   testWidgets('主页与对局页能渲染（窄屏与宽屏）', (tester) async {
     final store = await _store();
     await tester.pumpWidget(SudokuApp(store: store));
-    expect(find.text('开始新游戏'), findsOneWidget);
     expect(find.text('对角线'), findsOneWidget);
     expect(find.text('杀手'), findsOneWidget);
+    expect(find.text('温度计'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('开始新游戏'), 200);
+    expect(find.text('开始新游戏'), findsOneWidget);
 
-    for (final variant in [2, kJigsaw, kKiller]) {
+    for (final variant in [
+      2,
+      kJigsaw,
+      kKiller,
+      kThermo,
+      kSandwich,
+      kLittleKiller,
+    ]) {
       final game = GameData.fromPuzzle(SudokuCore.findSync(variant, 3, 5));
       for (final size in const [
         Size(390, 844),

@@ -8,6 +8,7 @@ import '../core/sudoku_core.dart';
 import '../game/draft.dart';
 import '../game/explain.dart';
 import 'board_colors.dart';
+import 'rule_paint.dart';
 
 /// 候选数在盘面上的中心（cs 为格子边长）
 Offset candCenter(Rules rules, int cell, int digit, double cs) {
@@ -100,6 +101,20 @@ class BoardPainter extends CustomPainter {
     )..layout();
     return _cache[key] = tp;
   }
+
+  TextPainter _label(String text, Color color, double size) => TextPainter(
+    text: TextSpan(
+      text: text,
+      style: TextStyle(
+        color: color,
+        fontFamily: fontFamily,
+        fontSize: size,
+        height: 1,
+        fontWeight: FontWeight.w700,
+      ),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
 
   Offset _candCenter(int cell, int digit, double cs) =>
       candCenter(rules, cell, digit, cs);
@@ -210,6 +225,8 @@ class BoardPainter extends CustomPainter {
       }
     }
 
+    paintRuleUnder(canvas, rules, k, cs, mini: mini);
+
     // 数字与候选数
     final big = cs * 0.60, small = cs * (rules.isKiller ? 0.21 : 0.25);
     final dot = cs * (rules.isKiller ? 0.115 : 0.15);
@@ -318,6 +335,7 @@ class BoardPainter extends CustomPainter {
       }
     }
     if (rules.isKiller) _paintCages(canvas, cs);
+    paintRuleOver(canvas, rules, k, cs, _label);
     canvas.restore();
     canvas.drawRRect(
       board.deflate(thick.strokeWidth / 2),

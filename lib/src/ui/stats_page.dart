@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../core/sudoku_core.dart';
 import '../data/labels.dart';
 import '../data/store.dart';
 
@@ -65,49 +66,55 @@ class StatsPage extends StatelessWidget {
               child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
                 children: [
-                  for (var v = 0; v < kVariantNames.length; v++)
-                    Card.outlined(
-                      margin: const EdgeInsets.only(bottom: 12),
-                      child: Padding(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${kVariantNames[v]}数独',
-                              style: text.titleMedium,
-                            ),
-                            const SizedBox(height: 8),
-                            row([
-                              Text('难度', style: head),
-                              Text('完成 / 开始', style: head),
-                              Text('最快', style: head),
-                              Text('平均', style: head),
-                            ]),
-                            const Divider(height: 1),
-                            for (final l in [
-                              1,
-                              2,
-                              3,
-                              4,
-                              5,
-                              if (store.statsFor(v, 0).played > 0) 0,
-                            ])
-                              () {
-                                final s = store.statsFor(v, l);
-                                return row([
-                                  Text(kLevelNames[l]),
-                                  Text('${s.won} / ${s.played}'),
-                                  Text(s.won == 0 ? '—' : formatTime(s.best)),
-                                  Text(
-                                    s.won == 0 ? '—' : formatTime(s.average),
-                                  ),
-                                ]);
-                              }(),
-                          ],
+                  // 规则变体玩法多，只列玩过的
+                  for (final v in kPlayableVariants)
+                    if (v < kFamilyRandom ||
+                        [
+                          for (var l = 0; l <= kLevelMax; l++)
+                            store.statsFor(v, l).played,
+                        ].any((n) => n > 0))
+                      Card.outlined(
+                        margin: const EdgeInsets.only(bottom: 12),
+                        child: Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                '${kVariantNames[v]}数独',
+                                style: text.titleMedium,
+                              ),
+                              const SizedBox(height: 8),
+                              row([
+                                Text('难度', style: head),
+                                Text('完成 / 开始', style: head),
+                                Text('最快', style: head),
+                                Text('平均', style: head),
+                              ]),
+                              const Divider(height: 1),
+                              for (final l in [
+                                1,
+                                2,
+                                3,
+                                4,
+                                5,
+                                if (store.statsFor(v, 0).played > 0) 0,
+                              ])
+                                () {
+                                  final s = store.statsFor(v, l);
+                                  return row([
+                                    Text(kLevelNames[l]),
+                                    Text('${s.won} / ${s.played}'),
+                                    Text(s.won == 0 ? '—' : formatTime(s.best)),
+                                    Text(
+                                      s.won == 0 ? '—' : formatTime(s.average),
+                                    ),
+                                  ]);
+                                }(),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
                 ],
               ),
             ),

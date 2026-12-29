@@ -67,7 +67,7 @@ class HelpPage extends StatelessWidget {
                   ),
                 ),
                 section('玩法'),
-                for (var v = 0; v < kVariantNames.length; v++)
+                for (final v in kPlayableVariants)
                   ListTile(
                     title: Text('${kVariantNames[v]}数独'),
                     subtitle: Text(kVariantRules[v]),

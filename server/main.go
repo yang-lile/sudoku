@@ -65,6 +65,17 @@ func viewSign(s Sign) signView {
 
 var dayZone = time.FixedZone("UTC+8", 8*3600)
 
+// extraFamilies 是除标准之外所有可玩的题族，每日轮换其中一个
+func extraFamilies() []int {
+	var out []int
+	for f := familyClassic + 1; f < familyCount; f++ {
+		if f != familyRandom {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // dailySeeds 由日期推出当天的种子：标准数独五个难度各一题，外加一道轮换的拓展玩法。
 func dailySeeds(now time.Time) (string, []DailySeed) {
 	d := now.In(dayZone)
@@ -83,7 +94,8 @@ func dailySeeds(now time.Time) (string, []DailySeed) {
 		add(familyClassic, lv, uint64(lv))
 	}
 	ordinal := int(d.Unix()+8*3600) / 86400
-	add(1+ordinal%familyKiller, 3, 9)
+	extras := extraFamilies()
+	add(extras[ordinal%len(extras)], 3, 9)
 	return d.Format(time.DateOnly), out
 }
 
@@ -200,9 +212,14 @@ func (s *Server) handlePuzzle(w http.ResponseWriter, r *http.Request) {
 		"grid": digits(p.Grid[:]), "givens": p.givens(), "solutions": p.Solutions,
 		"level": g.Level, "hardest": g.Hardest, "score": g.Score,
 	}
-	if family == familyKiller || family == familyKiller-1 {
-		layout := make([]int, len(p.Layout))
-		for i, v := range p.Layout {
+	if family == familyKiller || family == familyKiller-1 || family > familyRandom {
+		// 末尾的 0 不发：规则清单之后都是 0
+		n := len(p.Layout)
+		for n > 162 && p.Layout[n-1] == 0 {
+			n--
+		}
+		layout := make([]int, n)
+		for i, v := range p.Layout[:n] {
 			layout[i] = int(v)
 		}
 		out["layout"] = layout

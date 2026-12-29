@@ -9,8 +9,9 @@ import 'package:ffi/ffi.dart';
 import 'bindings.dart';
 
 /// 与 sudoku_core.h 保持一致
-const int kTechniqueCount = 30;
+const int kTechniqueCount = 31;
 const int kMaxHouses = 32;
+const int kMaxPeers = 40;
 const int kHintCap = 4096;
 
 /// 最高难度（大师：需要网推理）；0 为超纲
@@ -21,29 +22,159 @@ const int kNetContradiction = 26;
 const int kCellNet = 27;
 const int kUnitNet = 28;
 const int kDeepNet = 29;
-const int kLayoutSize = 162;
+
+/// 规则排除：变体规则容不下的候选数。提示的 digit 是规则清单里的条目序号
+const int kRuleTechnique = 30;
+
+/// layout 的字节数；早期存档只有 162 字节（之后补 0）
+const int kLayoutSize = 1024;
+const int kLegacyLayoutSize = 162;
+const int kItemsAt = 162;
 const int kNumberBits = 35;
 const int kSerialCap = 16;
 const int kJigsaw = 6;
 const int kKiller = 7;
 
-/// 可以玩的题族数量（与玩法编号相同）；之后的"随机摆放"只用于统计
-const int kPlayableFamilies = 8;
+/// 题族 8 是"随机摆放"，只用于统计
+const int kFamilyRandom = 8;
+const int kFamilyCount = 22;
 
-/// 一套规则：玩法编号，以及锯齿 / 杀手需要的附加布局
+/// 规则变体：标准规则之上再加一条规则（线、点、外提示）
+const int kAntiKnight = 9;
+const int kAntiKing = 10;
+const int kNonConsecutive = 11;
+const int kOddEven = 12;
+const int kKropki = 13;
+const int kXV = 14;
+const int kInequality = 15;
+const int kThermo = 16;
+const int kArrow = 17;
+const int kWhisper = 18;
+const int kRenban = 19;
+const int kSandwich = 20;
+const int kLittleKiller = 21;
+
+bool isPlayable(int family) =>
+    family >= 0 && family < kFamilyCount && family != kFamilyRandom;
+
+/// 区域类玩法（0..7）
+const List<int> kClassicVariants = [0, 1, 2, 3, 4, 5, 6, 7];
+
+/// 规则类玩法
+const List<int> kRuleVariants = [
+  kAntiKnight,
+  kAntiKing,
+  kNonConsecutive,
+  kOddEven,
+  kKropki,
+  kXV,
+  kInequality,
+  kThermo,
+  kArrow,
+  kWhisper,
+  kRenban,
+  kSandwich,
+  kLittleKiller,
+];
+
+const List<int> kPlayableVariants = [...kClassicVariants, ...kRuleVariants];
+
+/// 规则清单里的种类（与 SDK_R_* 相同）
+enum RuleKind {
+  end,
+  antiKnight,
+  antiKing,
+  nonConsecutive,
+  odd,
+  even,
+  white,
+  black,
+  x,
+  v,
+  less,
+  thermo,
+  arrow,
+  whisper,
+  renban,
+  sandwich,
+  littleKiller,
+}
+
+/// 规则清单里的一条：一条线、一个点或一个盘外提示
+class RuleItem {
+  const RuleItem(this.kind, this.cells, this.a, this.b);
+  final RuleKind kind;
+
+  /// 线按顺序排列（温度计从球端起，箭头第一格是圆圈，小杀手第一格挨着箭头）
+  final List<int> cells;
+  final int a;
+  final int b;
+
+  bool get outside =>
+      kind == RuleKind.sandwich || kind == RuleKind.littleKiller;
+}
+
+/// 一套规则：玩法编号，以及锯齿 / 杀手 / 规则变体需要的附加布局
 class Rules {
   Rules(this.variant, [Uint8List? layout])
-    : layout = layout != null && (variant == kJigsaw || variant == kKiller)
-          ? layout
-          : null,
-      assert(layout == null || layout.length == kLayoutSize);
+    : layout =
+          layout != null &&
+              (variant == kJigsaw ||
+                  variant == kKiller ||
+                  variant > kFamilyRandom)
+          ? _pad(layout)
+          : null;
+
+  static Uint8List _pad(Uint8List l) {
+    if (l.length == kLayoutSize) return l;
+    final out = Uint8List(kLayoutSize);
+    out.setRange(0, min(l.length, kLayoutSize), l);
+    return out;
+  }
 
   final int variant;
 
-  /// 前 81 个是每格所属的宫（锯齿）或笼子（杀手），之后是各笼子的和
+  /// 前 81 个是每格所属的宫（锯齿）或笼子（杀手），之后是各笼子的和，
+  /// 从 [kItemsAt] 起是规则清单
   final Uint8List? layout;
 
   bool get isKiller => variant == kKiller && layout != null;
+
+  /// 规则清单
+  late final List<RuleItem> items = () {
+    final l = layout;
+    if (l == null || variant <= kFamilyRandom) return const <RuleItem>[];
+    final out = <RuleItem>[];
+    var at = kItemsAt;
+    while (at + 4 <= l.length && l[at] != 0 && l[at] < RuleKind.values.length) {
+      final n = l[at + 1];
+      if (at + 4 + n > l.length) break;
+      out.add(
+        RuleItem(
+          RuleKind.values[l[at]],
+          List.unmodifiable(l.sublist(at + 4, at + 4 + n)),
+          l[at + 2],
+          l[at + 3],
+        ),
+      );
+      at += 4 + n;
+    }
+    return out;
+  }();
+
+  /// 有盘外提示（三明治、小杀手）时，棋盘四周要留白
+  late final bool hasOutside = items.any((e) => e.outside);
+
+  /// 每格的同区格：数字必须不同的格（区域、杀手笼子、无马、无王）
+  late final List<Set<int>> peers = using((arena) {
+    final buf = arena<Uint8>(81 * kMaxPeers);
+    final n = arena<Uint8>(81);
+    sdkPeers(variant, _layout(arena), buf, n);
+    return [
+      for (var c = 0; c < 81; c++)
+        {for (var k = 0; k < n[c]; k++) buf[c * kMaxPeers + k]},
+    ];
+  });
 
   /// 所有区域：前 27 个是 9 行、9 列、9 宫，之后是额外区域
   late final List<List<int>> houses = using((arena) {
@@ -222,7 +353,7 @@ class SudokuCore {
     return (
       family: family.value,
       number: number.value,
-      error: family.value < kPlayableFamilies ? null : SerialError.notPlayable,
+      error: isPlayable(family.value) ? null : SerialError.notPlayable,
     );
   });
 
@@ -236,26 +367,43 @@ class SudokuCore {
     return _result(variant, number, level, puzzle, solution, layout);
   });
 
-  /// 从编号 [start] 起找一道指定难度的题；找不到时返回最接近的
-  static GeneratedPuzzle findSync(int variant, int level, int start) =>
-      using((arena) {
-        final puzzle = arena<Uint8>(81);
-        final solution = arena<Uint8>(81);
-        final layout = arena<Uint8>(kLayoutSize);
-        final number = arena<Uint64>();
-        final got = sdkFind(
-          variant,
-          level,
-          start,
-          400,
-          number,
-          puzzle,
-          solution,
-          layout,
-          nullptr,
-        );
-        return _result(variant, number.value, got, puzzle, solution, layout);
-      });
+  /// 从编号 [start] 起找一道指定难度的题；找不到时返回最接近的。
+  /// 分批查找：最多试 400 个编号，超过 [budget] 就停下（规则变体出题较慢）。
+  static GeneratedPuzzle findSync(
+    int variant,
+    int level,
+    int start, {
+    Duration budget = const Duration(seconds: 4),
+  }) => using((arena) {
+    final puzzle = arena<Uint8>(81);
+    final solution = arena<Uint8>(81);
+    final layout = arena<Uint8>(kLayoutSize);
+    final number = arena<Uint64>();
+    const batch = 25, total = 400;
+    final clock = Stopwatch()..start();
+    final mask = (1 << kNumberBits) - 1;
+    var best = start & mask, bestDiff = 1 << 30;
+    for (var tried = 0; tried < total; tried += batch) {
+      final got = sdkFind(
+        variant,
+        level,
+        (start + tried) & mask,
+        batch,
+        number,
+        puzzle,
+        solution,
+        layout,
+        nullptr,
+      );
+      final diff = got == level ? 0 : (got <= 0 ? 99 : (level - got).abs());
+      if (diff < bestDiff) {
+        bestDiff = diff;
+        best = number.value;
+      }
+      if (diff == 0 || clock.elapsed > budget) break;
+    }
+    return makeSync(variant, best);
+  });
 
   static GeneratedPuzzle _result(
     int variant,

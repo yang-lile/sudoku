@@ -39,23 +39,7 @@ enum HintOutcome {
 class GameController extends ChangeNotifier {
   GameController(this.store, this.game) {
     final houses = game.rules.houses;
-    peers = List.generate(81, (_) => <int>{});
-    for (final h in houses) {
-      for (final a in h) {
-        for (final b in h) {
-          if (a != b) peers[a].add(b);
-        }
-      }
-    }
-    if (game.rules.isKiller) {
-      for (var a = 0; a < 81; a++) {
-        for (var b = 0; b < 81; b++) {
-          if (a != b && game.rules.cageOf(a) == game.rules.cageOf(b)) {
-            peers[a].add(b);
-          }
-        }
-      }
-    }
+    peers = game.rules.peers;
     this.houses = houses;
     _refresh();
     elapsed = ValueNotifier(game.elapsed);

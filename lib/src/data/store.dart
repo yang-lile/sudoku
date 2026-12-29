@@ -128,7 +128,8 @@ class AppStore extends ChangeNotifier {
     showTimer = _prefs.getBool('timer') ?? true;
     autoRemoveNotes = _prefs.getBool('autoRemove') ?? true;
     checkMistakes = _prefs.getBool('check') ?? false;
-    lastVariant = (_prefs.getInt('variant') ?? 0).clamp(0, 7);
+    final v = _prefs.getInt('variant') ?? 0;
+    lastVariant = isPlayable(v) ? v : 0;
     serverUrl = _prefs.getString('server') ?? kDefaultServer;
     signature = _prefs.getString('signature') ?? '';
     lastLevel = (_prefs.getInt('level') ?? 1).clamp(1, kLevelMax);

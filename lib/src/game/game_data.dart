@@ -55,7 +55,7 @@ class GameData {
   Map<String, dynamic> toJson() => {
     'serial': serial,
     'variant': variant,
-    if (rules.layout != null) 'layout': rules.layout!.toList(),
+    if (rules.layout != null) 'layout': trimLayout(rules.layout!),
     'level': level,
     'puzzle': puzzle.join(),
     'solution': solution.join(),
@@ -86,13 +86,15 @@ class GameData {
     final serial = j['serial'], layout = j['layout'];
     if (puzzle == null || solution == null || grid == null) return null;
     if (cand is! List || cand.length != 81) return null;
-    if (variant is! int || variant < 0 || variant >= kPlayableFamilies) {
+    if (variant is! int || !isPlayable(variant)) {
       return null;
     }
     // 旧版本的存档没有序列号，无法继续
     if (serial is! String) return null;
     if (variant >= kJigsaw &&
-        (layout is! List || layout.length != kLayoutSize)) {
+        (layout is! List ||
+            layout.length < kLegacyLayoutSize ||
+            layout.length > kLayoutSize)) {
       return null;
     }
     if (level is! int || level < 0 || level > kLevelMax) return null;
@@ -112,4 +114,13 @@ class GameData {
       mistakes: (j['mistakes'] as int?) ?? 0,
     );
   }
+}
+
+/// 存档时去掉 layout 末尾的 0（规则清单之后全是 0），读入时 [Rules] 会补回
+List<int> trimLayout(Uint8List l) {
+  var n = l.length;
+  while (n > kLegacyLayoutSize && l[n - 1] == 0) {
+    n--;
+  }
+  return l.sublist(0, n).toList();
 }

@@ -39,12 +39,15 @@ static int solve_by_hints(int v, const uint8_t *lay, const uint8_t *puz, const u
 }
 
 int main(int argc, char **argv) {
-  static const char *names[] = {"classic", "diagonal", "windoku", "centerdot", "asterisk",
-                                "percent", "jigsaw", "killer"};
+  static const char *names[] = {"classic",  "diagonal", "windoku",  "centerdot", "asterisk", "percent",
+                                "jigsaw",   "killer",   "-",        "antiknight", "antiking", "nonconsec",
+                                "oddeven",  "kropki",   "xv",       "inequality", "thermo",   "arrow",
+                                "whisper",  "renban",   "sandwich", "littlekill"};
   int n = argc > 1 ? atoi(argv[1]) : 200, f, i, k, fail = 0;
   uint8_t p[81], s[81], lay[SDK_LAYOUT_SIZE];
   for (f = 0; f < SDK_VARIANT_COUNT; f++) {
     int lv[SDK_LEVEL_MAX + 1] = {0}, givens = 0, bad = 0;
+    if (f == SDK_FAMILY_RANDOM) continue;
     double make = 0, slow = 0;
     for (i = 0; i < n; i++) {
       char text[SDK_SERIAL_CAP];
@@ -73,7 +76,7 @@ int main(int argc, char **argv) {
       if (sdk_serial_decode(text, &fam, &num) != 1 || fam != f || num != (uint64_t)i) bad++;
     }
     fail += bad;
-    printf("%-9s 入门 %5.1f%% 初级 %5.1f%% 中级 %5.1f%% 高级 %5.1f%% 专家 %5.1f%% 大师 %5.1f%% 超纲 %5.1f%% | "
+    printf("%-10s 入门 %5.1f%% 初级 %5.1f%% 中级 %5.1f%% 高级 %5.1f%% 专家 %5.1f%% 大师 %5.1f%% 超纲 %5.1f%% | "
            "提示数 %.1f | 出题 %.2fms 最慢 %.0fms | 异常 %d\n", names[f],
            100.0 * lv[1] / n, 100.0 * lv[2] / n, 100.0 * lv[3] / n, 100.0 * lv[4] / n,
            100.0 * lv[5] / n, 100.0 * lv[6] / n, 100.0 * lv[0] / n, (double)givens / n, make * 1000 / n, slow * 1000, bad);
@@ -105,6 +108,7 @@ int main(int argc, char **argv) {
   puts("按难度查找（每级 20 次）：");
   for (f = 0; f < SDK_VARIANT_COUNT; f++) {
     int level;
+    if (f == SDK_FAMILY_RANDOM) continue;
     printf("  %-9s", names[f]);
     for (level = 1; level <= SDK_LEVEL_MAX; level++) {
       int hit = 0;

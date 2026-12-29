@@ -88,17 +88,7 @@ class _Ctx {
   final Uint8List grid;
   final Uint16List cand;
 
-  late final List<Set<int>> peers = () {
-    final out = List.generate(81, (_) => <int>{});
-    for (final hs in rules.houses) {
-      for (final a in hs) {
-        for (final b in hs) {
-          if (a != b) out[a].add(b);
-        }
-      }
-    }
-    return out;
-  }();
+  late final List<Set<int>> peers = rules.peers;
 
   List<int> housesOf(int cell) => [
     for (var i = 0; i < rules.houses.length; i++)
@@ -443,6 +433,20 @@ List<ExplainStep> explainHint(
 
     case kNetContradiction || kCellNet || kUnitNet || kDeepNet:
       return _netSteps(x);
+
+    case kRuleTechnique:
+      final items = rules.items;
+      if (h.digit < 0 || h.digit >= items.length) break;
+      final it = items[h.digit];
+      final cells = it.cells.isEmpty ? causeCells : it.cells;
+      return [
+        ExplainStep(
+          '看这条规则：${ruleItemText(it)}。',
+          marks: h.causes,
+          focus: cells.toSet(),
+        ),
+        x.conclusion('把这条规则涉及的格逐一试填：被删去的候选数，无论其余格怎么填都无法满足规则。${x.result()}。'),
+      ];
   }
   // 其余技巧（笼子相关等）：说明 + 依据 + 结论
   return [

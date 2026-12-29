@@ -42,7 +42,7 @@ void main() {
     for (final bad in [
       '',
       'C1',
-      'X1${text.substring(2)}',
+      'U1${text.substring(2)}',
       '${text}0',
       'C1-UUUU-UUUU',
       '数独',
@@ -71,8 +71,10 @@ void main() {
   test('文案与 C 核心的编号数量一致', () {
     expect(kTechniqueNames.length, kTechniqueCount);
     expect(kTechniqueHelp.length, kTechniqueCount);
-    expect(kVariantNames.length, kPlayableFamilies);
-    expect(kVariantRules.length, kPlayableFamilies);
+    expect(kVariantNames.length, kFamilyCount);
+    expect(kVariantRules.length, kFamilyCount);
+    expect(kPlayableVariants.length, kFamilyCount - 1);
+    expect(kPlayableVariants.where(isPlayable).length, kFamilyCount - 1);
     expect(kLevelNames.length, kLevelMax + 1);
     expect(kLevelHints.length, kLevelMax + 1);
   });
@@ -84,46 +86,122 @@ void main() {
     expect(Rules(5).houses.length, 30);
   });
 
+  /// 按提示一步步解到底：不删正确答案、填的数都对、讲解结构完整
+  void walk(GeneratedPuzzle p, String tag) {
+    final rules = p.rules;
+    expect(SudokuCore.countSolutions(rules, p.puzzle), 1, reason: tag);
+    expect(SudokuCore.grade(rules, p.puzzle), p.level, reason: tag);
+    final grid = Uint8List.fromList(p.puzzle);
+    final cand = SudokuCore.autoCandidates(rules, grid);
+    var guard = 0;
+    while (grid.contains(0)) {
+      final h = SudokuCore.hint(rules, grid, cand);
+      if (h == null && p.level == 0) break; // 超纲：连网推理也推不完
+      expect(h, isNotNull, reason: '$tag 提示中断');
+      final steps = explainHint(h!, rules, grid, cand);
+      expect(steps.last.conclusion, isTrue);
+      expect(steps.where((s) => s.conclusion).length, 1);
+      if (h.technique == kRuleTechnique) {
+        expect(h.digit, inInclusiveRange(0, rules.items.length - 1));
+        expect(steps.first.text, contains('看这条规则'), reason: tag);
+      }
+      h.eliminations.forEach((cell, mask) {
+        expect(mask & (1 << p.solution[cell]), 0, reason: '$tag 删掉了正确答案');
+        cand[cell] &= ~mask;
+      });
+      if (h.isPlacement) {
+        expect(h.digit, p.solution[h.cell], reason: tag);
+        grid[h.cell] = h.digit;
+        final auto = SudokuCore.autoCandidates(rules, grid);
+        for (var i = 0; i < 81; i++) {
+          cand[i] &= auto[i];
+        }
+      }
+      expect(++guard, lessThan(4000));
+    }
+    if (p.level == 0) return;
+    expect(grid, p.solution, reason: tag);
+    expect(SudokuCore.conflicts(rules, grid), isEmpty, reason: tag);
+  }
+
   test('各玩法各等级：唯一解、定级一致、提示能解到底', () {
-    for (var variant = 0; variant < kPlayableFamilies; variant++) {
+    for (final variant in kClassicVariants) {
       for (var level = 1; level <= kLevelMax; level++) {
         final p = SudokuCore.findSync(variant, level, variant * 100 + level);
-        final rules = p.rules;
         expect(p.level, inInclusiveRange(0, kLevelMax));
         // 杀手几乎没有高级以上的题，返回最接近的即可
         if (variant != kKiller) expect(p.level, level, reason: 'v=$variant');
-        expect(SudokuCore.countSolutions(rules, p.puzzle), 1);
-        expect(SudokuCore.grade(rules, p.puzzle), p.level);
-
-        final grid = Uint8List.fromList(p.puzzle);
-        final cand = SudokuCore.autoCandidates(rules, grid);
-        var guard = 0;
-        while (grid.contains(0)) {
-          final h = SudokuCore.hint(rules, grid, cand);
-          if (h == null && p.level == 0) break; // 超纲：连网推理也推不完
-          expect(h, isNotNull, reason: 'v=$variant l=$level 提示中断');
-          final steps = explainHint(h!, rules, grid, cand);
-          expect(steps.last.conclusion, isTrue);
-          expect(steps.where((s) => s.conclusion).length, 1);
-          h.eliminations.forEach((cell, mask) {
-            expect(mask & (1 << p.solution[cell]), 0, reason: '删掉了正确答案');
-            cand[cell] &= ~mask;
-          });
-          if (h.isPlacement) {
-            expect(h.digit, p.solution[h.cell]);
-            grid[h.cell] = h.digit;
-            final auto = SudokuCore.autoCandidates(rules, grid);
-            for (var i = 0; i < 81; i++) {
-              cand[i] &= auto[i];
-            }
-          }
-          expect(++guard, lessThan(4000));
-        }
-        if (p.level == 0) continue;
-        expect(grid, p.solution);
-        expect(SudokuCore.conflicts(rules, grid), isEmpty);
+        walk(p, 'v=$variant l=$level');
       }
     }
+  });
+
+  test('规则变体：出题、规则清单、提示能解到底', () {
+    for (final variant in kRuleVariants) {
+      for (final number in [0, 1, 2]) {
+        final p = SudokuCore.makeSync(variant, number);
+        final tag = '${kVariantNames[variant]} #$number';
+        expect(p.rules.items, isNotEmpty, reason: tag);
+        expect(SudokuCore.conflicts(p.rules, p.solution), isEmpty, reason: tag);
+        walk(p, tag);
+      }
+      // 规则本身会被检查：只填一条规则的格，把其中一格改成不与同区格重复、
+      // 却让这条规则不成立的数，应当报冲突
+      final p = SudokuCore.makeSync(variant, 0);
+      final items = p.rules.items.where((e) => e.cells.isNotEmpty);
+      var caught = items.isEmpty; // 全盘规则（无马等）由同区格检查
+      for (final item in items) {
+        for (final c in item.cells) {
+          for (var d = 1; d <= 9 && !caught; d++) {
+            final g = Uint8List(81);
+            for (final x in item.cells) {
+              g[x] = p.solution[x];
+            }
+            if (d == g[c] || p.rules.peers[c].any((x) => g[x] == d)) continue;
+            g[c] = d;
+            caught = SudokuCore.conflicts(p.rules, g).isNotEmpty;
+          }
+        }
+        // 整行都在规则里（三明治）时换不出新数字：改为互换其中两格
+        for (final a in item.cells) {
+          for (final b in item.cells) {
+            if (caught || a >= b) continue;
+            final g = Uint8List(81);
+            for (final x in item.cells) {
+              g[x] = p.solution[x];
+            }
+            final t = g[a];
+            g[a] = g[b];
+            g[b] = t;
+            final dup = [
+              a,
+              b,
+            ].any((c) => p.rules.peers[c].any((x) => g[x] == g[c]));
+            if (!dup) caught = SudokuCore.conflicts(p.rules, g).isNotEmpty;
+          }
+        }
+        if (caught) break;
+      }
+      expect(caught, isTrue, reason: kVariantNames[variant]);
+    }
+  });
+
+  test('规则变体：旧的 162 字节 layout 与裁短存档可以读回', () {
+    final p = SudokuCore.makeSync(kThermo, 7);
+    final l = p.rules.layout!;
+    var n = l.length;
+    while (n > kLegacyLayoutSize && l[n - 1] == 0) {
+      n--;
+    }
+    final back = Rules(kThermo, Uint8List.fromList(l.sublist(0, n)));
+    expect(back.items.length, p.rules.items.length);
+    expect(back.layout, l);
+    final killer = SudokuCore.makeSync(kKiller, 3);
+    final old = Rules(
+      kKiller,
+      Uint8List.fromList(killer.rules.layout!.sublist(0, kLegacyLayoutSize)),
+    );
+    expect(SudokuCore.countSolutions(old, killer.puzzle), 1);
   });
 
   test('网推理：公认的极难题定级为大师，分支逐条可回放', () {

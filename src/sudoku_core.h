@@ -33,12 +33,28 @@ enum {
   SDK_PERCENT = 5,   /* 百分号 */
   SDK_JIGSAW = 6,    /* 锯齿：宫的形状由 layout 给出 */
   SDK_KILLER = 7,    /* 杀手：笼子及其和由 layout 给出 */
-  SDK_VARIANT_COUNT = 8
+  /* 8 留给题族 SDK_FAMILY_RANDOM。以下是"规则变体"：标准规则之上再加一条规则，
+   * 规则的具体位置（线、点、外提示）写在 layout 的规则清单里，见 SDK_ITEMS_AT。 */
+  SDK_ANTIKNIGHT = 9,    /* 无马：象棋马步相隔的两格数字不同 */
+  SDK_ANTIKING = 10,     /* 无王：斜向相邻的两格数字不同 */
+  SDK_NONCONSEC = 11,    /* 非连续：上下左右相邻的两格不是连续数 */
+  SDK_ODDEVEN = 12,      /* 奇偶：圆圈格为奇数，方块格为偶数 */
+  SDK_KROPKI = 13,       /* 黑白点：白点两格差 1，黑点两格一个是另一个的 2 倍 */
+  SDK_XV = 14,           /* XV：X 两格和为 10，V 两格和为 5 */
+  SDK_INEQUALITY = 15,   /* 不等号：相邻两格的大小关系 */
+  SDK_THERMO = 16,       /* 温度计：从球端起严格递增 */
+  SDK_ARROW = 17,        /* 箭头：圆圈里的数等于箭身各格之和 */
+  SDK_WHISPER = 18,      /* 耳语线：线上相邻两格相差至少 5 */
+  SDK_RENBAN = 19,       /* 连号线：线上的数字是一组连续数，顺序任意 */
+  SDK_SANDWICH = 20,     /* 三明治：行列外的数是该行列 1 和 9 之间各数之和 */
+  SDK_LITTLEKILLER = 21, /* 小杀手：盘外箭头所指斜线上各数之和，可以重复 */
+  SDK_VARIANT_COUNT = 22,
+  SDK_CLASSIC_VARIANTS = 8 /* 0..7 是区域类变体 */
 };
 
-/* 题族：序列号的第一部分。0..7 与变体编号相同，题目保证唯一解；
+/* 题族：序列号的第一部分，与变体编号相同，题目保证唯一解；
  * SDK_FAMILY_RANDOM 是标准规则下随机摆放提示数的盘面，不保证有解，只用于统计。 */
-enum { SDK_FAMILY_RANDOM = 8, SDK_FAMILY_COUNT = 9 };
+enum { SDK_FAMILY_RANDOM = 8, SDK_FAMILY_COUNT = 22 };
 
 /* 生成算法版本。同一版本内"题族 + 编号 → 题目"永远不变；改动任何会影响出题
  * 结果的代码（随机数、回溯顺序、挖空规则）都必须加 1。 */
@@ -51,10 +67,36 @@ enum { SDK_FAMILY_RANDOM = 8, SDK_FAMILY_COUNT = 9 };
 #define SDK_SERIAL_CAP 16  /* 序列号字符串缓冲区，形如 C1-0000-03V7 */
 #define SDK_SOLUTION_CAP 101 /* 随机盘面最多数到这么多个解 */
 
-/* layout：锯齿和杀手需要的附加数据，162 字节；其他变体传 NULL。
- *   [0..80]   每格所属的宫（锯齿，0..8）或笼子（杀手，0..80）编号
- *   [81..161] 杀手：各笼子的和；锯齿：未使用，填 0 */
-#define SDK_LAYOUT_SIZE 162
+/* layout：锯齿、杀手和规则变体需要的附加数据，SDK_LAYOUT_SIZE 字节；其他变体可传 NULL。
+ *   [0..80]    每格所属的宫（锯齿，0..8）或笼子（杀手，0..80）编号
+ *   [81..161]  杀手：各笼子的和；锯齿：未使用，填 0
+ *   [162..]    规则清单（规则变体）：一条接一条，每条为
+ *              种类 SDK_R_*, 格数 n, 值 a, 值 b, n 个格号；种类为 0 表示结束。
+ * 早期版本的 layout 只有 162 字节，读入时在后面补 0 即可。 */
+#define SDK_LAYOUT_SIZE 1024
+#define SDK_ITEMS_AT 162
+
+/* 规则清单里的种类 */
+enum {
+  SDK_R_END = 0,
+  SDK_R_ANTIKNIGHT = 1, /* 全盘，n = 0 */
+  SDK_R_ANTIKING = 2,   /* 全盘，n = 0 */
+  SDK_R_NONCONSEC = 3,  /* 全盘，n = 0 */
+  SDK_R_ODD = 4,        /* 1 格 */
+  SDK_R_EVEN = 5,       /* 1 格 */
+  SDK_R_WHITE = 6,      /* 2 格，差为 1 */
+  SDK_R_BLACK = 7,      /* 2 格，一个是另一个的 2 倍 */
+  SDK_R_X = 8,          /* 2 格，和为 10 */
+  SDK_R_V = 9,          /* 2 格，和为 5 */
+  SDK_R_LESS = 10,      /* 2 格，第一格 < 第二格 */
+  SDK_R_THERMO = 11,    /* 线，第一格是球端，严格递增 */
+  SDK_R_ARROW = 12,     /* 第一格是圆圈，其余是箭身（按顺序），圆圈 = 箭身之和 */
+  SDK_R_WHISPER = 13,   /* 线，相邻两格差 ≥ 5 */
+  SDK_R_RENBAN = 14,    /* 线，数字是一组连续数 */
+  SDK_R_SANDWICH = 15,  /* 9 格（一整行从左到右，或一整列从上到下），a = 1 与 9 之间的和 */
+  SDK_R_LITTLEKILLER = 16, /* 斜线，第一格紧挨盘外的箭头，a = 各格之和 */
+  SDK_R_KIND_COUNT = 17
+};
 
 /* 技巧编号（sdk_hint / sdk_grade 返回） */
 enum {
@@ -88,7 +130,8 @@ enum {
   SDK_T_CELL_NET = 27,    /* 格网：一格的每个候选数分别假设，取共同结论 */
   SDK_T_UNIT_NET = 28,    /* 区域网：一个数字在区域内的每个位置分别假设 */
   SDK_T_DEEP_NET = 29,    /* 嵌套网：分支内部还要再做一层矛盾检验 */
-  SDK_T_COUNT = 30
+  SDK_T_RULE = 30,        /* 规则排除：变体规则（线、点、外提示）容不下的候选数 */
+  SDK_T_COUNT = 31
 };
 
 #define SDK_MAX_HOUSES 32
@@ -109,12 +152,17 @@ enum {
 SDK_API int32_t sdk_topology(int32_t variant, const uint8_t *layout,
                              uint8_t *houses);
 
+/* 每格的"同区格"（数字必须不同的格，含杀手笼子、无马、无王）。
+ * out 至少 81*SDK_MAX_PEERS 字节，n 写入每格的个数。 */
+#define SDK_MAX_PEERS 40
+SDK_API void sdk_peers(int32_t variant, const uint8_t *layout, uint8_t *out, uint8_t *n);
+
 /* 数解的个数，最多数到 limit。solution 非空时写入找到的第一个解。 */
 SDK_API int32_t sdk_count_solutions(int32_t variant, const uint8_t *layout,
                                     const uint8_t *grid,
                                     int32_t limit, uint8_t *solution);
 
-/* 标出冲突格（同一区域内重复的数字）。返回冲突格数量。 */
+/* 标出冲突格（同一区域内重复的数字，或违反变体规则）。返回冲突格数量。 */
 SDK_API int32_t sdk_conflicts(int32_t variant, const uint8_t *layout,
                               const uint8_t *grid, uint8_t *bad);
 

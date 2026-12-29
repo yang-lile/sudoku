@@ -42,33 +42,14 @@ class LinkCheck {
 
 /// 草稿所在的局面
 class DraftBoard {
-  DraftBoard(this.rules, this.grid, this.cand) {
-    peers = List.generate(81, (_) => <int>{});
-    for (final h in rules.houses) {
-      for (final a in h) {
-        for (final b in h) {
-          if (a != b) peers[a].add(b);
-        }
-      }
-    }
-    if (rules.isKiller) {
-      for (var a = 0; a < 81; a++) {
-        for (var b = a + 1; b < 81; b++) {
-          if (rules.cageOf(a) == rules.cageOf(b)) {
-            peers[a].add(b);
-            peers[b].add(a);
-          }
-        }
-      }
-    }
-  }
+  DraftBoard(this.rules, this.grid, this.cand) : peers = rules.peers;
 
   final Rules rules;
   final Uint8List grid;
 
   /// 每格的候选数（位图，第 d 位表示数字 d）
   final Uint16List cand;
-  late final List<Set<int>> peers;
+  final List<Set<int>> peers;
 
   bool has(int id) {
     final c = candCell(id);
@@ -94,7 +75,11 @@ class DraftBoard {
     if (candDigit(x) != candDigit(y) || !peers[cx].contains(cy)) return null;
     final h = _sharedHouse(cx, cy);
     if (h != null) return '同在${houseName(rules, h)}，${candDigit(x)} 只能出现一次';
-    return '同在一个笼子里，数字不能重复';
+    return switch (rules.variant) {
+      kAntiKnight => '两格相隔一个马步，数字不能相同',
+      kAntiKing => '两格斜向相邻，数字不能相同',
+      _ => '同在一个笼子里，数字不能重复',
+    };
   }
 
   /// x 为真时被排除的候选数

@@ -1,11 +1,14 @@
 'use strict';
 const LEVELS = ['超纲', '入门', '初级', '中级', '高级', '专家', '大师'];
 const ORDER = [1, 2, 3, 4, 5, 6, 0]; // 由易到难
-const FAMILIES = ['标准', '对角线', '窗口', '中心点', '星形', '百分号', '锯齿', '杀手', '随机摆放'];
+const FAMILIES = ['标准', '对角线', '窗口', '中心点', '星形', '百分号', '锯齿', '杀手', '随机摆放',
+  '无马', '无王', '非连续', '奇偶', '黑白点', 'XV', '不等号', '温度计', '箭头', '耳语线', '连号线', '三明治', '小杀手'];
+const RANDOM = 8;
 const KINDS = ['无解', '唯一解', '2–100 个解', '超过 100 个解'];
 const TECHS = ['', '多余候选数', '排除法', '唯一余数', '区块排除', '显性数对', '隐性数对', '显性三数组', '隐性三数组',
   '显性四数组', '隐性四数组', 'X-Wing', '剑鱼', '水母', 'XY-Wing', 'XYZ-Wing', '唯一矩形', '全双值格', '单数链',
-  'XY 链', '交替推理链', '强制链', '笼子组合', '45 法则', '笼子排列', '虚拟笼子'];
+  'XY 链', '交替推理链', '强制链', '笼子组合', '45 法则', '笼子排列', '虚拟笼子', '矛盾网', '格网', '区域网', '嵌套网',
+  '规则排除'];
 const $ = (id) => document.getElementById(id);
 const fmt = (n) => Number(n).toLocaleString('zh-CN');
 const pct = (a, b) => {
@@ -137,8 +140,71 @@ function inExtra(f, c) {
   return false;
 }
 
+// 规则清单（与 sudoku_core.h 的 SDK_R_* 一致）：从 layout[162] 起，每条为 种类, n, a, b, n 个格
+const R = { ODD: 4, EVEN: 5, WHITE: 6, BLACK: 7, X: 8, V: 9, LESS: 10, THERMO: 11, ARROW: 12, WHISPER: 13, RENBAN: 14, SANDWICH: 15, LITTLE: 16 };
+function ruleItems(p) {
+  const out = [], l = p.layout || [];
+  for (let at = 162; at + 4 <= l.length && l[at] > 0 && l[at] < 17;) {
+    const n = l[at + 1];
+    out.push({ kind: l[at], a: l[at + 2], cells: l.slice(at + 4, at + 4 + n) });
+    at += 4 + n;
+  }
+  return p.family > RANDOM ? out : [];
+}
+
+// 规则元素：线和形状画在数字之下，边上的标记画在网格线之上；颜色一律用中性灰
+function drawRules(s, items, C, under) {
+  const ctr = (c) => [(c % 9 + 0.5) * C, (Math.floor(c / 9) + 0.5) * C];
+  const poly = (cells, w, op) => s.append(svg('polyline', { points: cells.map((c) => ctr(c).join(',')).join(' '),
+    style: `fill:none;stroke:var(--ink);stroke-opacity:${op};stroke-width:${w};stroke-linecap:round;stroke-linejoin:round` }));
+  for (const it of items) {
+    const [x, y] = ctr(it.cells[0] ?? 0);
+    if (under) {
+      if (it.kind === R.ODD) s.append(svg('circle', { cx: x, cy: y, r: C * 0.4, style: 'fill:var(--ink);fill-opacity:.1' }));
+      if (it.kind === R.EVEN) s.append(svg('rect', { x: x - C * 0.4, y: y - C * 0.4, width: C * 0.8, height: C * 0.8, rx: 3, style: 'fill:var(--ink);fill-opacity:.1' }));
+      if (it.kind === R.THERMO) { poly(it.cells, C * 0.28, 0.16); s.append(svg('circle', { cx: x, cy: y, r: C * 0.36, style: 'fill:var(--ink);fill-opacity:.16' })); }
+      if (it.kind === R.RENBAN) poly(it.cells, C * 0.4, 0.11);
+      if (it.kind === R.WHISPER) poly(it.cells, C * 0.13, 0.42);
+      if (it.kind === R.ARROW) {
+        s.append(svg('circle', { cx: x, cy: y, r: C * 0.4, style: 'fill:none;stroke:var(--ink);stroke-opacity:.5;stroke-width:1.5' }));
+        const pts = it.cells.slice(1).map(ctr), [ax, ay] = pts.length > 1 ? pts[pts.length - 2] : [x, y], [bx, by] = pts[pts.length - 1];
+        const d = Math.hypot(pts[0][0] - x, pts[0][1] - y), sx = x + (pts[0][0] - x) / d * C * 0.4, sy = y + (pts[0][1] - y) / d * C * 0.4;
+        const u = [(bx - ax) / Math.hypot(bx - ax, by - ay), (by - ay) / Math.hypot(bx - ax, by - ay)], h = C * 0.16;
+        s.append(svg('polyline', { points: [[sx, sy], ...pts].map((q) => q.join(',')).join(' '), style: 'fill:none;stroke:var(--ink);stroke-opacity:.5;stroke-width:1.5;stroke-linejoin:round' }));
+        s.append(svg('polyline', { points: `${bx - u[0] * h - u[1] * h * 0.8},${by - u[1] * h + u[0] * h * 0.8} ${bx},${by} ${bx - u[0] * h + u[1] * h * 0.8},${by - u[1] * h - u[0] * h * 0.8}`, style: 'fill:none;stroke:var(--ink);stroke-opacity:.5;stroke-width:1.5' }));
+      }
+      continue;
+    }
+    if (it.cells.length === 2 && it.kind >= R.WHITE && it.kind <= R.LESS) {
+      const [bx, by] = ctr(it.cells[1]), mx = (x + bx) / 2, my = (y + by) / 2;
+      if (it.kind === R.WHITE || it.kind === R.BLACK) s.append(svg('circle', { cx: mx, cy: my, r: C * 0.11, style: `fill:var(${it.kind === R.BLACK ? '--ink' : '--surface'});stroke:var(--ink);stroke-width:1` }));
+      if (it.kind === R.X || it.kind === R.V) {
+        s.append(svg('rect', { x: mx - C * 0.16, y: my - C * 0.2, width: C * 0.32, height: C * 0.4, rx: 2, style: 'fill:var(--surface)' }));
+        s.append(svg('text', { x: mx, y: my, class: 'mark' }, it.kind === R.X ? 'X' : 'V'));
+      }
+      if (it.kind === R.LESS) {
+        const ux = (bx - x) / C, uy = (by - y) / C, w = C * 0.09, h = C * 0.13;
+        s.append(svg('polyline', { points: `${mx + ux * w - uy * h},${my + uy * w + ux * h} ${mx - ux * w},${my - uy * w} ${mx + ux * w + uy * h},${my + uy * w - ux * h}`,
+          style: 'fill:none;stroke:var(--ink);stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round' }));
+      }
+    }
+    if (it.kind === R.SANDWICH) {
+      const row = Math.floor(it.cells[0] / 9) === Math.floor(it.cells[1] / 9);
+      s.append(svg('text', { class: 'out', x: row ? -C * 0.4 : (it.cells[0] % 9 + 0.5) * C, y: row ? (Math.floor(it.cells[0] / 9) + 0.5) * C : -C * 0.4 }, it.a));
+    }
+    if (it.kind === R.LITTLE && it.cells.length > 1) {
+      const dr = Math.floor(it.cells[1] / 9) - Math.floor(it.cells[0] / 9), dc = it.cells[1] % 9 - it.cells[0] % 9;
+      const px = x - dc * C * 0.95, py = y - dr * C * 0.95, u = [dc / Math.SQRT2, dr / Math.SQRT2];
+      s.append(svg('text', { class: 'out', x: px - u[0] * C * 0.12, y: py - u[1] * C * 0.12 }, it.a));
+      s.append(svg('line', { x1: px + u[0] * C * 0.28, y1: py + u[1] * C * 0.28, x2: px + u[0] * C * 0.5, y2: py + u[1] * C * 0.5, style: 'stroke:var(--ink2);stroke-width:1.2' }));
+    }
+  }
+}
+
 function board(p) {
-  const C = 36, s = svg('svg', { viewBox: `-2 -2 ${C * 9 + 4} ${C * 9 + 4}`, class: 'board', role: 'img', 'aria-label': '题面 ' + p.grid });
+  const C = 36, items = ruleItems(p), m = items.some((it) => it.kind >= R.SANDWICH) ? C * 0.8 : 2;
+  const s = svg('svg', { viewBox: `${-m} ${-m} ${C * 9 + 2 * m} ${C * 9 + 2 * m}`, class: 'board', role: 'img', 'aria-label': '题面 ' + p.grid });
+  drawRules(s, items, C, true);
   const box = (c) => p.family === 6 ? p.layout[c] : Math.floor(c / 27) * 3 + Math.floor(c % 9 / 3);
   const lines = [], seen = new Set();
   for (let c = 0; c < 81; c++) {
@@ -163,6 +229,7 @@ function board(p) {
   }
   lines.sort((a, b) => a[0] - b[0]).forEach((l) => s.append(l[1]));
   s.append(svg('rect', { x: 0, y: 0, width: C * 9, height: C * 9, style: 'fill:none;stroke:var(--ink);stroke-width:2' }));
+  drawRules(s, items, C, false);
   return s;
 }
 
@@ -177,7 +244,7 @@ async function lookup(serial, scroll) {
       ['解的个数', p.solutions === 0 ? '无解' : p.solutions > 100 ? '超过 100 个' : p.solutions === 1 ? '唯一解' : p.solutions + ' 个']];
     if (p.solutions === 1) rows.push(['难度', LEVELS[p.level]]);
     if (p.level > 0) rows.push(['最难技巧', TECHS[p.hardest]], ['难度分', fmt(p.score)]);
-    if (p.family < 8) rows.push(['首解署名', p.sign ? (p.sign.removed ? '（已移除）' : `${p.sign.name}，${clock(p.sign.seconds)}`) : '还没有人署名']);
+    if (p.family !== RANDOM) rows.push(['首解署名', p.sign ? (p.sign.removed ? '（已移除）' : `${p.sign.name}，${clock(p.sign.seconds)}`) : '还没有人署名']);
     box.replaceChildren(el('div', { className: 'lookup' }, board(p),
       el('dl', {}, ...rows.flatMap(([k, v]) => [el('dt', { textContent: k }), el('dd', { textContent: v })]))));
   } catch (e) {

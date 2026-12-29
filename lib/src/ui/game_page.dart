@@ -11,6 +11,7 @@ import 'board.dart';
 import 'board_colors.dart';
 import 'draft_panel.dart';
 import 'new_game.dart';
+import 'rule_paint.dart';
 import 'sign_panel.dart';
 
 class GamePage extends StatefulWidget {
@@ -485,108 +486,115 @@ class _GamePageState extends State<GamePage> {
         for (var i = 0; i < 81; i++)
           if (c.isWrong(i)) i,
     };
+    final shown = c.drafting ? c.draft!.step : c.step;
     return AspectRatio(
       aspectRatio: 1,
-      child: LayoutBuilder(
-        builder: (context, box) {
-          final side = box.biggest.shortestSide;
-          return Stack(
-            fit: StackFit.expand,
-            children: [
-              GestureDetector(
-                behavior: HitTestBehavior.opaque,
-                onTapDown: (d) {
-                  final col = (d.localPosition.dx / side * 9).floor().clamp(
-                    0,
-                    8,
-                  );
-                  final row = (d.localPosition.dy / side * 9).floor().clamp(
-                    0,
-                    8,
-                  );
-                  _focus.requestFocus();
-                  final draft = c.draft;
-                  if (c.drafting && draft != null) {
-                    final (cell, digit) = candAt(
-                      g.rules,
-                      d.localPosition,
-                      side / 9,
-                      draft.board.cand,
+      child: RuleFrame(
+        rules: g.rules,
+        focus: shown?.focus ?? const {},
+        child: LayoutBuilder(
+          builder: (context, box) {
+            final side = box.biggest.shortestSide;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onTapDown: (d) {
+                    final col = (d.localPosition.dx / side * 9).floor().clamp(
+                      0,
+                      8,
                     );
-                    draft.tap(digit == 0 ? -1 : candId(cell, digit));
-                    return;
-                  }
-                  c.tapCell(row * 9 + col);
-                },
-                child: RepaintBoundary(
-                  child: CustomPaint(
-                    foregroundPainter: c.drafting
-                        ? DraftPainter(
-                            scheme: scheme,
-                            rules: g.rules,
-                            links: c.draft!.links,
-                            ok: [
-                              for (final l in c.draft!.links)
-                                c.draft!.checkOf(l).ok,
-                            ],
-                            marks: c.draft!.marks,
-                            anchor: c.draft!.anchor,
-                            faded: c.draft!.result != null,
-                          )
-                        : null,
-                    painter: BoardPainter(
-                      scheme: scheme,
-                      fontFamily: Theme.of(context)
-                          .textTheme
-                          .bodyMedium
-                          ?.fontFamily,
-                      grid: g.grid,
-                      puzzle: g.puzzle,
-                      cand: c.drafting ? c.draft!.board.cand : g.cand,
-                      rules: g.rules,
-                      selected: c.drafting ? -1 : c.selected,
-                      focusDigit: c.hint != null || c.drafting
-                          ? 0
-                          : c.focusDigit,
-                      peers:
-                          !c.drafting && store.highlightPeers && c.selected >= 0
-                          ? c.peers[c.selected]
+                    final row = (d.localPosition.dy / side * 9).floor().clamp(
+                      0,
+                      8,
+                    );
+                    _focus.requestFocus();
+                    final draft = c.draft;
+                    if (c.drafting && draft != null) {
+                      final (cell, digit) = candAt(
+                        g.rules,
+                        d.localPosition,
+                        side / 9,
+                        draft.board.cand,
+                      );
+                      draft.tap(digit == 0 ? -1 : candId(cell, digit));
+                      return;
+                    }
+                    c.tapCell(row * 9 + col);
+                  },
+                  child: RepaintBoundary(
+                    child: CustomPaint(
+                      foregroundPainter: c.drafting
+                          ? DraftPainter(
+                              scheme: scheme,
+                              rules: g.rules,
+                              links: c.draft!.links,
+                              ok: [
+                                for (final l in c.draft!.links)
+                                  c.draft!.checkOf(l).ok,
+                              ],
+                              marks: c.draft!.marks,
+                              anchor: c.draft!.anchor,
+                              faded: c.draft!.result != null,
+                            )
                           : null,
-                      conflicts: c.conflicts,
-                      wrong: wrong,
-                      step: c.drafting ? c.draft!.step : c.step,
-                      highlightSame: store.highlightSame,
+                      painter: BoardPainter(
+                        scheme: scheme,
+                        fontFamily: Theme.of(context)
+                            .textTheme
+                            .bodyMedium
+                            ?.fontFamily,
+                        grid: g.grid,
+                        puzzle: g.puzzle,
+                        cand: c.drafting ? c.draft!.board.cand : g.cand,
+                        rules: g.rules,
+                        selected: c.drafting ? -1 : c.selected,
+                        focusDigit: c.hint != null || c.drafting
+                            ? 0
+                            : c.focusDigit,
+                        peers:
+                            !c.drafting &&
+                                store.highlightPeers &&
+                                c.selected >= 0
+                            ? c.peers[c.selected]
+                            : null,
+                        conflicts: c.conflicts,
+                        wrong: wrong,
+                        step: c.drafting ? c.draft!.step : c.step,
+                        highlightSame: store.highlightSame,
+                      ),
                     ),
                   ),
                 ),
-              ),
-              if (c.paused)
-                Material(
-                  color: scheme.surfaceContainerHigh,
-                  borderRadius: BorderRadius.circular(12),
-                  clipBehavior: Clip.antiAlias,
-                  child: InkWell(
-                    onTap: () => c.setPaused(false),
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        Icon(
-                          Icons.play_circle_outline_rounded,
-                          size: 64,
-                          color: scheme.primary,
-                        ),
-                        const SizedBox(height: 8),
-                        Text(
-                          '已暂停，点击继续',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                      ],
+                if (c.paused)
+                  Material(
+                    color: scheme.surfaceContainerHigh,
+                    borderRadius: BorderRadius.circular(12),
+                    clipBehavior: Clip.antiAlias,
+                    child: InkWell(
+                      onTap: () => c.setPaused(false),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.play_circle_outline_rounded,
+                            size: 64,
+                            color: scheme.primary,
+                          ),
+                          const SizedBox(height: 8),
+                          Text(
+                            '已暂停，点击继续',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
-                ),
-            ],
-          );
-        },
+              ],
+            );
+          },
+        ),
       ),
     );
   }

@@ -10,6 +10,7 @@ import 'game_page.dart';
 import 'help_page.dart';
 import 'history_page.dart';
 import 'new_game.dart';
+import 'rule_paint.dart';
 import 'settings_page.dart';
 import 'station_page.dart';
 import 'stats_page.dart';
@@ -26,11 +27,16 @@ class HomePage extends StatefulWidget {
 class _HomePageState extends State<HomePage> {
   static final Uint8List _empty = Uint8List(81);
 
-  /// 玩法缩略图；锯齿和杀手的形状每题不同，用编号 1 的题作示意
-  static final List<Rules> _previews = [
-    for (var v = 0; v < kPlayableFamilies; v++)
-      v < kJigsaw ? Rules(v) : SudokuCore.makeSync(v, 1).rules,
-  ];
+  /// 玩法缩略图；锯齿和杀手的形状每题不同，用编号 1 的题作示意；
+  /// 规则变体用手画的示意
+  static final Map<int, Rules> _previews = {
+    for (final v in kPlayableVariants)
+      v: v < kJigsaw
+          ? Rules(v)
+          : v <= kKiller
+          ? SudokuCore.makeSync(v, 1).rules
+          : sampleRules(v),
+  };
   late int variant = widget.store.lastVariant;
   late int level = widget.store.lastLevel;
 
@@ -143,23 +149,36 @@ class _HomePageState extends State<HomePage> {
                     ],
                     Text('玩法', style: text.titleMedium),
                     const SizedBox(height: 8),
-                    LayoutBuilder(
-                      builder: (context, box) {
-                        final perRow = box.maxWidth >= 600 ? 8 : 4;
-                        final w = (box.maxWidth - 8 * (perRow - 1)) / perRow;
-                        return Wrap(
-                          spacing: 8,
-                          runSpacing: 8,
-                          children: [
-                            for (var v = 0; v < kVariantNames.length; v++)
-                              SizedBox(
-                                width: w,
-                                child: _variantCard(context, v),
-                              ),
-                          ],
-                        );
-                      },
-                    ),
+                    for (final (title, group) in [
+                      ('区域', kClassicVariants),
+                      ('规则', kRuleVariants),
+                    ]) ...[
+                      Text(
+                        title,
+                        style: text.labelMedium?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      LayoutBuilder(
+                        builder: (context, box) {
+                          final perRow = box.maxWidth >= 600 ? 8 : 4;
+                          final w = (box.maxWidth - 8 * (perRow - 1)) / perRow;
+                          return Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            children: [
+                              for (final v in group)
+                                SizedBox(
+                                  width: w,
+                                  child: _variantCard(context, v),
+                                ),
+                            ],
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 12),
+                    ],
                     const SizedBox(height: 8),
                     Text(
                       kVariantRules[variant],
@@ -257,7 +276,7 @@ class _HomePageState extends State<HomePage> {
                             ?.fontFamily,
                         grid: _empty,
                         puzzle: _empty,
-                        rules: _previews[v],
+                        rules: _previews[v]!,
                         mini: true,
                       ),
                     ),

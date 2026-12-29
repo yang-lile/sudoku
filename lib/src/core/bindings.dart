@@ -11,6 +11,9 @@ typedef I32 = Pointer<Int32>;
 @Native<Int32 Function(Int32, U8, U8)>(symbol: 'sdk_topology', isLeaf: true)
 external int sdkTopology(int variant, U8 layout, U8 houses);
 
+@Native<Void Function(Int32, U8, U8, U8)>(symbol: 'sdk_peers', isLeaf: true)
+external void sdkPeers(int variant, U8 layout, U8 out, U8 n);
+
 @Native<Int32 Function(Int32, U8, U8, Int32, U8)>(
   symbol: 'sdk_count_solutions',
   isLeaf: true,
