@@ -5,10 +5,12 @@ import '../data/history.dart';
 import '../data/labels.dart';
 import '../data/store.dart';
 import '../game/game_controller.dart';
+import '../game/cage_math.dart';
 import '../game/game_data.dart';
 import '../game/draft.dart';
 import 'board.dart';
 import 'board_colors.dart';
+import 'cage_calc.dart';
 import 'draft_panel.dart';
 import 'new_game.dart';
 import 'rule_paint.dart';
@@ -285,6 +287,8 @@ class _GamePageState extends State<GamePage> {
         }
       case 'rules':
         _showRules();
+      case 'calc':
+        _openCalculator();
     }
   }
 
@@ -344,6 +348,7 @@ class _GamePageState extends State<GamePage> {
                         enabled: !c.locked,
                         child: const Text('清空所有笔记'),
                       ),
+                      const PopupMenuItem(value: 'calc', child: Text('组合速算')),
                       const PopupMenuDivider(),
                       PopupMenuItem(
                         value: 'restart',
@@ -374,6 +379,98 @@ class _GamePageState extends State<GamePage> {
     );
   }
 
+  /// 正在按住的格（-1 为没有按住）
+  int _pressed = -1;
+
+  static int _cellAt(Offset p, double side) {
+    final col = (p.dx / side * 9).floor().clamp(0, 8);
+    final row = (p.dy / side * 9).floor().clamp(0, 8);
+    return row * 9 + col;
+  }
+
+  /// 打开组合速算；选中了杀手笼子时预填这个笼子
+  void _openCalculator() {
+    final cage = c.selectedCage;
+    showCageCalculator(
+      context,
+      cells: cage?.cells.length ?? 3,
+      sum: cage?.sum,
+      include: cage?.placed ?? 0,
+      possible: cage?.possible,
+    );
+  }
+
+  /// 杀手数独：选中格所在笼子的组合，划掉的是与已填数字或笔记矛盾的
+  Widget _cageBar(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final cage = c.locked ? null : c.selectedCage;
+    final muted = text.bodyMedium?.copyWith(color: scheme.onSurfaceVariant);
+    return SizedBox(
+      height: 36,
+      child: Material(
+        color: scheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(10),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: c.locked ? null : _openCalculator,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.calculate_outlined,
+                  size: 18,
+                  color: scheme.onSurfaceVariant,
+                ),
+                const SizedBox(width: 6),
+                if (cage == null)
+                  Expanded(child: Text('选中一格，查看所在笼子的组合', style: muted))
+                else ...[
+                  Text(
+                    '${cage.cells.length} 格 = ${cage.sum}',
+                    style: text.labelLarge,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          if (cage.possible.isEmpty)
+                            Text(
+                              '没有可行的组合',
+                              style: muted?.copyWith(color: scheme.error),
+                            ),
+                          for (final m in cage.combos)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 10),
+                              child: Text(
+                                comboText(m),
+                                style: cage.possible.contains(m)
+                                    ? text.titleSmall?.copyWith(
+                                        letterSpacing: 1,
+                                      )
+                                    : text.titleSmall?.copyWith(
+                                        letterSpacing: 1,
+                                        color: scheme.outline,
+                                        decoration: TextDecoration.lineThrough,
+                                      ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _narrow(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
@@ -381,6 +478,10 @@ class _GamePageState extends State<GamePage> {
         children: [
           _status(context),
           const SizedBox(height: 8),
+          if (c.game.rules.isKiller && !c.drafting) ...[
+            _cageBar(context),
+            const SizedBox(height: 8),
+          ],
           Expanded(child: Center(child: _board(context))),
           const SizedBox(height: 12),
           if (c.drafting)
@@ -419,6 +520,10 @@ class _GamePageState extends State<GamePage> {
                     children: [
                       _status(context),
                       const SizedBox(height: 16),
+                      if (c.game.rules.isKiller) ...[
+                        _cageBar(context),
+                        const SizedBox(height: 16),
+                      ],
                       _tools(context),
                       const SizedBox(height: 16),
                       AspectRatio(
@@ -498,31 +603,37 @@ class _GamePageState extends State<GamePage> {
             return Stack(
               fit: StackFit.expand,
               children: [
-                GestureDetector(
+                // 按下、拖动只移动选中格，抬手时才填数：手指偏了可以滑回去再松开
+                Listener(
+                  key: const ValueKey('board'),
                   behavior: HitTestBehavior.opaque,
-                  onTapDown: (d) {
-                    final col = (d.localPosition.dx / side * 9).floor().clamp(
-                      0,
-                      8,
-                    );
-                    final row = (d.localPosition.dy / side * 9).floor().clamp(
-                      0,
-                      8,
-                    );
+                  onPointerDown: (e) {
                     _focus.requestFocus();
                     final draft = c.draft;
                     if (c.drafting && draft != null) {
                       final (cell, digit) = candAt(
                         g.rules,
-                        d.localPosition,
+                        e.localPosition,
                         side / 9,
                         draft.board.cand,
                       );
                       draft.tap(digit == 0 ? -1 : candId(cell, digit));
+                      _pressed = -1;
                       return;
                     }
-                    c.tapCell(row * 9 + col);
+                    _pressed = _cellAt(e.localPosition, side);
+                    c.pressCell(_pressed);
                   },
+                  onPointerMove: (e) {
+                    if (_pressed < 0) return;
+                    _pressed = _cellAt(e.localPosition, side);
+                    c.pressCell(_pressed);
+                  },
+                  onPointerUp: (_) {
+                    if (_pressed >= 0) c.tapCell(_pressed);
+                    _pressed = -1;
+                  },
+                  onPointerCancel: (_) => _pressed = -1,
                   child: RepaintBoundary(
                     child: CustomPaint(
                       foregroundPainter: c.drafting
@@ -691,6 +802,9 @@ class _GamePageState extends State<GamePage> {
   Widget _pad(BuildContext context, {required int columns}) {
     final scheme = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
+    final focused = c.hint != null || !widget.store.highlightSame
+        ? 0
+        : c.focusDigit;
     Widget key(int d) {
       final left = c.remaining[d];
       final active = c.lockedDigit == d;
@@ -713,7 +827,13 @@ class _GamePageState extends State<GamePage> {
             label: '数字 $d，还剩 $left 个',
             child: Material(
               color: bg,
-              borderRadius: BorderRadius.circular(12),
+              // 盘面正在高亮的数字（未锁定时）加一圈描边
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: !active && focused == d
+                    ? BorderSide(color: scheme.primary, width: 2)
+                    : BorderSide.none,
+              ),
               clipBehavior: Clip.antiAlias,
               child: InkWell(
                 onTap: c.locked ? null : () => c.tapDigit(d),

@@ -6,6 +6,7 @@ import 'package:flutter/foundation.dart';
 
 import '../core/sudoku_core.dart';
 import '../data/store.dart';
+import 'cage_math.dart';
 import 'draft.dart';
 import 'explain.dart';
 import 'game_data.dart';
@@ -87,11 +88,31 @@ class GameController extends ChangeNotifier {
   bool get canRedo => _redo.isNotEmpty && !game.finished;
   bool get locked => paused || game.finished;
 
-  /// 需要在盘面上高亮的数字
+  /// 最近一次用到或看过的数字：点数字键、填数、点有数的格都会更新它。
+  /// 选中空格时继续高亮它，免得高亮随选中忽有忽无。
+  int _lastDigit = 0;
+
+  /// 需要在盘面上高亮的数字：锁定的数字 > 选中格里的数字 > 最近用到的数字
   int get focusDigit {
     if (lockedDigit != 0) return lockedDigit;
     if (selected >= 0 && game.grid[selected] != 0) return game.grid[selected];
-    return 0;
+    return _lastDigit;
+  }
+
+  /// 选中格所在的杀手笼子（不是杀手或没选格时为 null）
+  CageState? get selectedCage {
+    final r = game.rules;
+    if (!r.isKiller || selected < 0) return null;
+    final id = r.cageOf(selected);
+    return CageState(
+      cells: [
+        for (var i = 0; i < 81; i++)
+          if (r.cageOf(i) == id) i,
+      ],
+      sum: r.cageSum(id),
+      grid: game.grid,
+      cand: game.cand,
+    );
   }
 
   bool isWrong(int cell) =>
@@ -151,10 +172,24 @@ class GameController extends ChangeNotifier {
 
   // ── 选择与输入 ──────────────────────────────────────────
 
+  /// 手指按下或拖动经过一个格：只移动选中，不填数（抬手时才由 [tapCell] 生效）
+  void pressCell(int cell) {
+    if (locked || cell == selected) return;
+    selected = cell;
+    notifyListeners();
+  }
+
+  /// 点击（抬手）落在一个格上。锁定了数字时：点给定格改为锁定它的数字，
+  /// 点其他格填入锁定的数字（同数字再点一次即擦除）。
   void tapCell(int cell) {
     if (locked) return;
     selected = cell;
-    if (lockedDigit != 0) {
+    final d = game.grid[cell];
+    if (d != 0) _lastDigit = d;
+    if (lockedDigit != 0 && game.isGiven(cell)) {
+      lockedDigit = d;
+      notifyListeners();
+    } else if (lockedDigit != 0) {
       _enter(cell, lockedDigit);
     } else {
       notifyListeners();
@@ -175,6 +210,7 @@ class GameController extends ChangeNotifier {
   /// 数字键：有锁定数字时切换锁定，否则填入选中的格
   void tapDigit(int digit) {
     if (locked) return;
+    _lastDigit = digit;
     if (lockedDigit != 0) {
       lockedDigit = lockedDigit == digit ? 0 : digit;
       notifyListeners();
@@ -190,11 +226,13 @@ class GameController extends ChangeNotifier {
   /// 键盘输入：始终填入选中的格
   void enterDigit(int digit) {
     if (locked || selected < 0) return;
+    _lastDigit = digit;
     _enter(selected, digit);
   }
 
   void toggleLock(int digit) {
     if (locked) return;
+    _lastDigit = digit;
     lockedDigit = lockedDigit == digit ? 0 : digit;
     notifyListeners();
   }
@@ -254,9 +292,18 @@ class GameController extends ChangeNotifier {
 
   // ── 撤销 / 重做 ────────────────────────────────────────
 
+  /// 恢复快照，并把选中移到数字有变化的格（没有则移到笔记有变化的格），让人看到撤销了什么
   void _restore(_Snapshot s) {
+    var moved = -1;
+    for (var i = 0; i < 81 && moved < 0; i++) {
+      if (game.grid[i] != s.grid[i]) moved = i;
+    }
+    for (var i = 0; i < 81 && moved < 0; i++) {
+      if (game.cand[i] != s.cand[i]) moved = i;
+    }
     game.grid = Uint8List.fromList(s.grid);
     game.cand = Uint16List.fromList(s.cand);
+    if (moved >= 0) selected = moved;
   }
 
   void undo() {
@@ -504,6 +551,7 @@ class GameController extends ChangeNotifier {
     elapsed.value = 0;
     selected = -1;
     lockedDigit = 0;
+    _lastDigit = 0;
     paused = false;
     _changed();
   }
@@ -515,6 +563,7 @@ class GameController extends ChangeNotifier {
     }
     game.finished = true;
     lockedDigit = 0;
+    _lastDigit = 0;
     selected = -1;
     store.saveGame(null);
     final stats = store.recordWin(game);

@@ -7,6 +7,7 @@ import 'package:sudoku/src/core/sudoku_core.dart';
 import 'package:sudoku/src/data/store.dart';
 import 'package:sudoku/src/game/game_controller.dart';
 import 'package:sudoku/src/game/game_data.dart';
+import 'package:sudoku/src/ui/cage_calc.dart';
 import 'package:sudoku/src/ui/game_page.dart';
 
 Future<AppStore> _store() async {
@@ -111,6 +112,69 @@ void main() {
     c.dispose();
   });
 
+  test('高亮：选中空格时保留最近的数字，锁定时点给定格切换数字', () async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.findSync(0, 2, 7));
+    final c = GameController(store, game);
+    final given = game.grid.indexWhere((d) => d != 0);
+    final empty = game.grid.indexOf(0);
+    final d = game.grid[given];
+
+    expect(c.focusDigit, 0);
+    c.tapCell(given);
+    expect(c.focusDigit, d, reason: '点有数的格高亮该数字');
+    c.tapCell(empty);
+    expect(c.focusDigit, d, reason: '再点空格，高亮不消失');
+
+    final right = game.solution[empty];
+    c.tapDigit(right);
+    expect(c.focusDigit, right);
+    c.tapDigit(right); // 同数字再填一次：擦除
+    expect(game.grid[empty], 0);
+    expect(c.focusDigit, right, reason: '擦除后仍高亮刚才的数字');
+
+    // 锁定数字：点给定格改为锁定它的数字，不改盘面
+    c.selected = -1;
+    c.toggleLock(right == 1 ? 2 : 1);
+    final before = List.of(game.grid);
+    c.tapCell(given);
+    expect(c.lockedDigit, d);
+    expect(c.focusDigit, d);
+    expect(game.grid, before);
+    // 再点空格：填入锁定的数字
+    c.tapCell(empty);
+    expect(game.grid[empty], d);
+  });
+
+  test('按下与拖动只移动选中，抬手才填数；撤销会选中被改的格', () async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.findSync(0, 2, 7));
+    final c = GameController(store, game);
+    final empties = [
+      for (var i = 0; i < 81; i++)
+        if (game.grid[i] == 0) i,
+    ];
+    final a = empties[0], b = empties[1];
+    c.toggleLock(game.solution[b]);
+    c.pressCell(a);
+    expect(c.selected, a);
+    expect(game.grid[a], 0, reason: '按下不填数');
+    c.pressCell(b);
+    c.tapCell(b);
+    expect(game.grid[a], 0);
+    expect(game.grid[b], game.solution[b]);
+
+    c.toggleLock(c.lockedDigit); // 解除锁定
+    c.tapCell(a);
+    expect(c.selected, a);
+    c.undo();
+    expect(game.grid[b], 0);
+    expect(c.selected, b, reason: '撤销后选中被撤销的格');
+    c.tapCell(a);
+    c.redo();
+    expect(c.selected, b);
+  });
+
   test('杀手与锯齿存档往返，旧存档被忽略', () async {
     for (final v in [kJigsaw, kKiller, kArrow, kSandwich]) {
       final game = GameData.fromPuzzle(SudokuCore.makeSync(v, 5));
@@ -173,5 +237,77 @@ void main() {
       }
     }
     addTearDown(tester.view.reset);
+  });
+
+  testWidgets('棋盘：拖动到另一格再松手，只填松手的格', (tester) async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.findSync(0, 2, 7));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GamePage(store: store, game: game),
+      ),
+    );
+    await tester.pump();
+    final empties = [
+      for (var i = 0; i < 81; i++)
+        if (game.grid[i] == 0) i,
+    ];
+    final a = empties.first;
+    final b = empties.firstWhere((x) => x ~/ 9 != a ~/ 9 || (x - a).abs() > 1);
+    // 先锁定 b 的答案（长按数字键）
+    await tester.longPress(find.text('${game.solution[b]}').last);
+    await tester.pump();
+    final board = tester.getRect(find.byKey(const ValueKey('board')));
+    Offset at(int cell) {
+      final cs = board.shortestSide / 9;
+      return board.topLeft +
+          Offset((cell % 9 + 0.5) * cs, (cell ~/ 9 + 0.5) * cs);
+    }
+
+    final g = await tester.startGesture(at(a));
+    await tester.pump();
+    expect(game.grid[a], 0);
+    await g.moveTo(at(b));
+    await tester.pump();
+    await g.up();
+    await tester.pump();
+    expect(game.grid[a], 0);
+    expect(game.grid[b], game.solution[b]);
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  testWidgets('杀手：选中格显示所在笼子的组合，点开速算', (tester) async {
+    final store = await _store();
+    final game = GameData.fromPuzzle(SudokuCore.findSync(kKiller, 2, 7));
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: GamePage(store: store, game: game),
+      ),
+    );
+    await tester.pump();
+    expect(find.text('选中一格，查看所在笼子的组合'), findsOneWidget);
+    final board = tester.getRect(find.byKey(const ValueKey('board')));
+    await tester.tapAt(
+      board.topLeft + Offset(board.width / 18, board.width / 18),
+    );
+    await tester.pump();
+    final r = game.rules, id = r.cageOf(0);
+    final n = [
+      for (var i = 0; i < 81; i++)
+        if (r.cageOf(i) == id) i,
+    ].length;
+    expect(find.text('$n 格 = ${r.cageSum(id)}'), findsOneWidget);
+    await tester.tap(find.text('$n 格 = ${r.cageSum(id)}'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CageCalculator), findsOneWidget);
+    expect(find.text('组合速算'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox());
   });
 }

@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/sudoku_core.dart';
 import '../data/examples.dart';
 import '../data/labels.dart';
+import 'cage_calc.dart';
 import 'example_page.dart';
 
 class HelpPage extends StatelessWidget {
@@ -28,7 +29,16 @@ class HelpPage extends StatelessWidget {
       child: Text(s, style: text.titleSmall?.copyWith(color: scheme.primary)),
     );
     return Scaffold(
-      appBar: AppBar(title: const Text('玩法与技巧')),
+      appBar: AppBar(
+        title: const Text('玩法与技巧'),
+        actions: [
+          IconButton(
+            tooltip: '组合速算',
+            icon: const Icon(Icons.calculate_outlined),
+            onPressed: () => showCageCalculator(context),
+          ),
+        ],
+      ),
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
@@ -40,17 +50,29 @@ class HelpPage extends StatelessWidget {
                 const ListTile(
                   leading: Icon(Icons.touch_app_outlined),
                   title: Text('先选格、再点数字'),
-                  subtitle: Text('数字下方的小字是这个数字还剩几个没填。'),
+                  subtitle: Text(
+                    '数字下方的小字是这个数字还剩几个没填。盘面会高亮最近用到的数字，选中空格时也不会消失，对应的数字键带一圈描边。',
+                  ),
                 ),
                 const ListTile(
                   leading: Icon(Icons.lock_outline_rounded),
                   title: Text('长按数字可以锁定'),
-                  subtitle: Text('锁定后点哪个格就填哪个格，适合连续填同一个数字。再点一次解除。'),
+                  subtitle: Text(
+                    '锁定后点哪个格就填哪个格，适合连续填同一个数字；点题面给的数字可以直接换成锁定它。按住后可以滑动换格，松手才填。再点一次数字解除锁定。',
+                  ),
                 ),
                 const ListTile(
                   leading: Icon(Icons.edit_outlined),
                   title: Text('笔记'),
                   subtitle: Text('打开后点数字是记候选数。菜单里可以一键填充全部候选数。'),
+                ),
+                ListTile(
+                  leading: const Icon(Icons.calculate_outlined),
+                  title: const Text('组合速算'),
+                  subtitle: const Text(
+                    '几个不同的数字凑出一个和有哪些组合，可以指定必含、排除的数字。杀手数独里选中一格，棋盘上方会列出所在笼子的组合，划掉的是与已填数字或笔记矛盾的；点它打开速算。',
+                  ),
+                  onTap: () => showCageCalculator(context),
                 ),
                 const ListTile(
                   leading: Icon(Icons.lightbulb_outline_rounded),
