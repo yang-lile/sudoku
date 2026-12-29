@@ -165,6 +165,12 @@ class Rules {
   /// 有盘外提示（三明治、小杀手）时，棋盘四周要留白
   late final bool hasOutside = items.any((e) => e.outside);
 
+  /// 规则清单能否完整生效（C 核心解析时没有格式错误、也没有超出容量）。
+  /// 为 false 时部分规则会被忽略，题目可能不再唯一，存档应当丢弃。
+  late final bool layoutOk = using(
+    (arena) => sdkLayoutOk(variant, _layout(arena)) != 0,
+  );
+
   /// 每格的同区格：数字必须不同的格（区域、杀手笼子、无马、无王）
   late final List<Set<int>> peers = using((arena) {
     final buf = arena<Uint8>(81 * kMaxPeers);

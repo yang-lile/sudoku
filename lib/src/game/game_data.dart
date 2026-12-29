@@ -98,12 +98,14 @@ class GameData {
       return null;
     }
     if (level is! int || level < 0 || level > kLevelMax) return null;
+    final rules = Rules(
+      variant,
+      layout is List ? Uint8List.fromList(layout.cast<int>()) : null,
+    );
+    if (!rules.layoutOk) return null;
     return GameData(
       serial: serial,
-      rules: Rules(
-        variant,
-        layout is List ? Uint8List.fromList(layout.cast<int>()) : null,
-      ),
+      rules: rules,
       level: level,
       puzzle: puzzle,
       solution: solution,

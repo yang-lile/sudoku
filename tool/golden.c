@@ -1,6 +1,6 @@
 /* 生成 test/data/golden.txt：锁定"序列号 → 题目"。只在提升 SDK_GEN_VERSION 或新增题族时重新生成
  * （新增题族时旧的行必须一字不差）。
- *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/golden.c -o build/golden && build/golden > test/data/golden.txt */
+ *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/golden.c -o build/golden && build/golden > test/data/golden.txt */
 #include <stdio.h>
 #include "sudoku_core.h"
 

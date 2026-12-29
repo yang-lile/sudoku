@@ -1,5 +1,5 @@
 /* 实验：在现有引擎卡住后，用"假设 + 单元传播"把链组合成网，看能解开多少超纲题。
- *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/nets.c -o build/nets
+ *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/nets.c -o build/nets
  *   build/nets <起始编号> <个数>      扫描标准数独，只统计超纲题
  *
  * 规则（每一条都只是把已知结论组合起来，结论均可回溯成链）：

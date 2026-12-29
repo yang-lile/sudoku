@@ -1,5 +1,5 @@
 /* C 核心批量自测与分布统计。
- *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test
+ *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/core_test.c -o build/core_test
  *   build/core_test [每个题族的题数，默认 200]
  * 对每道题检查：唯一解、答案合法、逐步提示不与答案矛盾、序列号往返。 */
 #include <stdio.h>
@@ -60,6 +60,10 @@ int main(int argc, char **argv) {
       make += dt;
       if (dt > slow) slow = dt;
       for (k = 0; k < 81; k++) givens += p[k] != 0;
+      if (!sdk_layout_ok(f, lay)) {
+        bad++;
+        printf("  !! %s #%d 规则清单超出容量或格式错误\n", names[f], i);
+      }
       g = sdk_grade(f, lay, p, 0);
       if (g < 0 || sdk_conflicts(f, lay, s, 0)) {
         bad++;
@@ -81,6 +85,35 @@ int main(int argc, char **argv) {
            100.0 * lv[1] / n, 100.0 * lv[2] / n, 100.0 * lv[3] / n, 100.0 * lv[4] / n,
            100.0 * lv[5] / n, 100.0 * lv[6] / n, 100.0 * lv[0] / n, (double)givens / n, make * 1000 / n, slow * 1000, bad);
     fflush(stdout);
+  }
+  { /* 损坏的规则清单必须被 sdk_layout_ok 拒绝，且其余接口不越界 */
+    static const uint8_t broken[][6] = {
+        {SDK_R_KIND_COUNT, 0, 0, 0, 0, 0}, /* 未知种类 */
+        {SDK_R_ODD, 2, 0, 0, 3, 4},        /* 奇偶只能标一格 */
+        {SDK_R_X, 2, 0, 0, 5, 81},         /* 格号越界 */
+        {SDK_R_SANDWICH, 1, 0, 0, 7, 0},   /* 三明治要整行 9 格 */
+    };
+    for (k = 0; k < (int)(sizeof broken / sizeof broken[0]); k++) {
+      memset(lay, 0, sizeof lay);
+      memcpy(lay + SDK_ITEMS_AT, broken[k], sizeof broken[k]);
+      if (sdk_layout_ok(SDK_THERMO, lay)) {
+        fail++;
+        printf("  !! 损坏的规则清单 #%d 没有被拒绝\n", k);
+      }
+      sdk_count_solutions(SDK_THERMO, lay, p, 2, 0);
+    }
+    memset(lay, 0xFF, sizeof lay); /* 清单永不结束：每条都是未知种类 */
+    if (sdk_layout_ok(SDK_THERMO, lay)) fail++;
+    memset(lay, 0, sizeof lay); /* 太多条目：超出容量 */
+    for (i = 0, k = SDK_ITEMS_AT; k + 5 < SDK_LAYOUT_SIZE; i++, k += 5) {
+      lay[k] = SDK_R_ODD;
+      lay[k + 1] = 1;
+      lay[k + 4] = (uint8_t)(i % 81);
+    }
+    if (sdk_layout_ok(SDK_ODDEVEN, lay)) {
+      fail++;
+      puts("  !! 超出容量的规则清单没有被拒绝");
+    }
   }
   {
     int none[82] = {0}, one[82] = {0}, many[82] = {0}, cap = 0;

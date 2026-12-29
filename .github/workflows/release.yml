@@ -55,7 +55,7 @@ jobs:
       - name: C 核心自测（含 ASan/UBSan）
         run: |
           cc -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Isrc src/sudoku_core.c tool/core_test.c -o core_test -lm
+            -Isrc src/core/*.c tool/core_test.c -o core_test -lm
           ./core_test 200 quick
 
   android:

@@ -1,5 +1,5 @@
 /* 打印一道题的完整推导过程，链用"⇒"逐步写出。
- *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/explain.c -o build/explain
+ *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/explain.c -o build/explain
  *   build/explain C1-TX3P-ARBM          按序列号
  *   build/explain 0 <81 位数字>          按玩法编号和题面（0 为空格） */
 #include <stdio.h>

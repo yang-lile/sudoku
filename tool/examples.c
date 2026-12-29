@@ -1,7 +1,7 @@
 /* 为每种技巧找一个示例局面，生成 lib/src/data/examples.dart。
  * 示例 = 序列号 + 从题面开始应用的提示步数；下一步提示正好用到这个技巧。
  * 回放方式必须和 App 的 SudokuCore.replay 一致（先删候选数，填数后与自动候选数取交集）。
- *   cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/examples.c -o build/examples
+ *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/examples.c -o build/examples
  *   build/examples > lib/src/data/examples.dart
  * 改了出题或技巧引擎（SDK_GEN_VERSION / SDK_GRADE_VERSION）后需要重新生成。 */
 #include <stdio.h>

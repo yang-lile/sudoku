@@ -157,6 +157,10 @@ SDK_API int32_t sdk_topology(int32_t variant, const uint8_t *layout,
 #define SDK_MAX_PEERS 40
 SDK_API void sdk_peers(int32_t variant, const uint8_t *layout, uint8_t *out, uint8_t *n);
 
+/* layout 的规则清单能否完整生效：格式错误、格数不符或超出内部容量时返回 0
+ * （此时其余接口会忽略出错的部分，题目可能不再唯一）。无规则的 layout 返回 1。 */
+SDK_API int32_t sdk_layout_ok(int32_t variant, const uint8_t *layout);
+
 /* 数解的个数，最多数到 limit。solution 非空时写入找到的第一个解。 */
 SDK_API int32_t sdk_count_solutions(int32_t variant, const uint8_t *layout,
                                     const uint8_t *grid,

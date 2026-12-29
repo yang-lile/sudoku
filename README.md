@@ -22,7 +22,8 @@ R 是随机摆放的盘面，不保证有解，只用于统计。
 
 | 路径 | 内容 |
 | --- | --- |
-| `src/sudoku_core.{h,c}` | 算法核心，纯 C99，无全局状态 |
+| `src/sudoku_core.h` | 算法核心的对外接口，纯 C99，无全局状态 |
+| `src/core/` | 核心实现，按模块分文件，模块说明见 `internal.h` 开头 |
 | `hook/build.dart` | 构建钩子，自动为各平台编译 C 代码并打包 |
 | `lib/src/core/` | FFI 绑定与 Dart 封装 |
 | `lib/src/game/` | 对局状态与交互逻辑 |
@@ -42,10 +43,10 @@ fvm flutter test                  # 单元与界面测试
 fvm flutter test integration_test -d <设备 id>
 
 # C 核心自测，参数为每个玩法每个难度的题数
-cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/core_test.c -o build/core_test && build/core_test 100        # 加第二个参数（如 quick）跳过较慢的按难度查找
+cc -O2 -std=c99 -Isrc src/core/*.c tool/core_test.c -o build/core_test && build/core_test 100        # 加第二个参数（如 quick）跳过较慢的按难度查找
 
 # 重新生成技巧示例（约 1 分钟）
-cc -O2 -std=c99 -Isrc src/sudoku_core.c tool/examples.c -o build/examples && build/examples > lib/src/data/examples.dart
+cc -O2 -std=c99 -Isrc src/core/*.c tool/examples.c -o build/examples && build/examples > lib/src/data/examples.dart
 
 # 正式打包时指定种子站地址（调试版默认连 http://localhost:8787，也可在设置里改）
 fvm flutter build apk --dart-define=SUDOKU_SERVER=https://你的域名
