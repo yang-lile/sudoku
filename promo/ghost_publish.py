@@ -2,7 +2,8 @@
 """把 promo/page.html 发布成 Ghost 的 Page（只用标准库）。
 
 流程：上传 promo/images/ 下被引用的图片 → 把 src="images/xxx" 换成 Ghost 返回的地址
-→ 用 <!--kg-card-begin: html--> 包成一个 HTML 卡片（官方文档的无损写法）→ 按 slug 新建或更新 Page。
+→ 交给 Ghost 把 HTML 转成原生卡片（标题、列表、画廊、提示框）→ 按 slug 新建或更新 Page。
+page.html 只写结构、不写颜色，排版和明暗都跟随博客主题。
 
 用法：
   python3 -I promo/ghost_publish.py --base https://eplab.top [--publish] [--nav 数独]
@@ -80,7 +81,8 @@ def main():
     ap.add_argument('--publish', action='store_true', help='直接发布（默认存草稿）')
     ap.add_argument('--src', default=os.path.join(PAGE, 'page.html'), help='HTML 源文件（图片相对 promo/images/）')
     ap.add_argument('--type', choices=['page', 'post'], default='page')
-    ap.add_argument('--native', action='store_true', help='不包 HTML 卡片，交给 Ghost 转成可编辑的原生内容（适合文章）')
+    ap.add_argument('--card', dest='native', action='store_false',
+                    help='整页包成一个 HTML 卡片（默认交给 Ghost 转成原生卡片，样式与明暗由博客主题负责）')
     ap.add_argument('--tag', action='append', default=[], help='文章标签，可多次')
     ap.add_argument('--nav', metavar='名字', help='把页面加进顶部导航，用这个名字')
     a = ap.parse_args()
