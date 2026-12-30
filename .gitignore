@@ -56,3 +56,7 @@ app.*.map.json
 # 服务端本地数据
 /server/data/
 /server/sudoku-server
+
+# 博客发布：Admin Key 与上传缓存不入库
+promo/.ghost-admin-key
+promo/.ghost-uploads.json
