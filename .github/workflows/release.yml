@@ -95,7 +95,7 @@ jobs:
           flutter build apk $args --split-per-abi --target-platform android-arm64
           cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/sudoku-${{ needs.version.outputs.name }}-android-arm64.apk"
           rm -f "$RUNNER_TEMP/release.jks"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: android
           path: dist/*
@@ -117,7 +117,7 @@ jobs:
       - run: |
           mkdir -p dist
           tar -C build/linux/x64/release/bundle -czf "dist/sudoku-${{ needs.version.outputs.name }}-linux-x64.tar.gz" .
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: dist/*
@@ -137,7 +137,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
           Compress-Archive -Path build/windows/x64/runner/Release/* -DestinationPath "dist/sudoku-${{ needs.version.outputs.name }}-windows-x64.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*
@@ -157,7 +157,7 @@ jobs:
           mkdir -p dist
           app=$(ls -d build/macos/Build/Products/Release/*.app | head -1)
           ditto -c -k --sequesterRsrc --keepParent "$app" "dist/sudoku-${{ needs.version.outputs.name }}-macos.zip"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: macos
           path: dist/*
@@ -178,7 +178,7 @@ jobs:
           CGO_ENABLED=1 go build -trimpath -ldflags "-s -w" -o sudoku-server .
           mkdir -p ../dist
           tar -czf "../dist/sudoku-server-${{ needs.version.outputs.name }}-linux-x64.tar.gz" sudoku-server web README.md
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: server
           path: dist/*
