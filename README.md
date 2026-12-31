@@ -1,19 +1,32 @@
 # 数独
 
 C 语言算法核心 + Flutter（Material Design 3）界面，支持 Android、iOS、macOS、Windows、Linux。
+安装包在 [Releases](https://github.com/yang-lile/sudoku/releases)（iOS 需自行编译）。
+
+<p>
+  <img src="promo/images/home.webp" width="24%" alt="首页">
+  <img src="promo/images/chain.webp" width="24%" alt="链的分步讲解">
+  <img src="promo/images/killer.webp" width="24%" alt="杀手数独">
+  <img src="promo/images/thermo.webp" width="24%" alt="温度计">
+</p>
 
 - **序列号**：形如 `C1-0000-03V7`，一个序列号固定对应一道题，在任何设备上结果相同。没有内置题库。
 - **难度**由解题引擎评估：解完整道题必须用到的最难技巧决定等级。共 6 级：入门、初级、中级、高级、专家、大师（需要网推理）；连网推理也推不完的记为“超纲”。
 - **提示**有 29 种技巧，包含 X-Chain、XY 链、AIC、强制链和四种网推理（矛盾网、格网、区域网、嵌套网）。每次提示都按“条件 → 结论”分步讲解，盘面上逐步画出用到的区域、候选数、链和网的每个分支。
 - **技巧示例**：帮助页里每种技巧都能“看例子”，回放到一道真题里用得上它的那一步再逐步讲解。示例由 `tool/examples.c` 生成，改了出题或技巧引擎后要重新生成（测试会提示）。
-- **玩法**：标准，以及对角线、窗口、中心点、星形、百分号、锯齿、杀手 7 种拓展。
+- **玩法**：共 21 种，标准之外有 7 种区域拓展和 13 种规则变体，见下表。
 - **种子站**（`server/`）：扫描编号空间，用网页和 App 实时公布分布，并登记解题署名。
 
 ## 序列号
 
 `玩法字母 + 算法版本 - 8 位编码`，编码含 35 位编号（约 343 亿个）和 5 位校验。
-玩法字母：C 标准、D 对角线、W 窗口、M 中心点、A 星形、P 百分号、J 锯齿、K 杀手；
-R 是随机摆放的盘面，不保证有解，只用于统计。
+
+| 类别 | 玩法（括号里是序列号字母） |
+| --- | --- |
+| 标准 | 标准（C） |
+| 区域拓展 | 对角线（D）、窗口（W）、中心点（M）、星形（A）、百分号（P）、锯齿（J）、杀手（K） |
+| 规则变体 | 无马（N）、无王（G）、非连续（F）、奇偶（E）、黑白点（B）、XV（X）、不等号（Q）、温度计（T）、箭头（V）、耳语线（H）、连号线（Z）、三明治（S）、小杀手（Y） |
+| 仅统计用 | 随机摆放（R），不保证有解 |
 
 `test/data/golden.txt` 锁定了"序列号 → 题目"。改动出题代码后如果这个测试失败，必须提升
 `SDK_GEN_VERSION`，否则已经发布的序列号会指向别的题。
@@ -57,7 +70,7 @@ fvm flutter build apk --dart-define=SUDOKU_SERVER=https://你的域名
 
 ## 发版
 
-推送 `v*` 标签即自动发版（`.github/workflows/release.yml`）：先跑分析、测试和 C 核心的 ASan/UBSan 自测，
+推送 `v*` 标签即自动发版（`.github/workflows/release.yml`）：先跑分析、测试、种子站测试和 C 核心的 ASan/UBSan 自测（约 40 分钟），
 再并行构建 Android（通用 APK 与 arm64 APK）、Windows、macOS、Linux 和种子站服务端（Linux x64），
 全部成功后创建 GitHub Release，附上产物和 `SHA256SUMS.txt`。
 
@@ -72,3 +85,9 @@ git tag v1.0.1 && git push origin v1.0.1
   `ANDROID_KEYSTORE_BASE64`、`ANDROID_KEYSTORE_PASSWORD`、`ANDROID_KEY_ALIAS`、`ANDROID_KEY_PASSWORD`。
   两处都没有时退回调试密钥。密钥一旦丢失，已安装的用户无法覆盖升级。
 - macOS 包没有签名和公证，首次打开需要右键 → 打开；iOS 需要开发者证书，没有放进流程。
+
+提交 PR 时会自动跑同一套测试（`.github/workflows/test.yml`），其中内存检查的题数较少，约 10 分钟。
+
+## 许可证
+
+[MIT](LICENSE)
