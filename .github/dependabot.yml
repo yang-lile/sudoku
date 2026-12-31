@@ -1,4 +1,4 @@
-# 每月检查一次依赖：小版本合成一个 PR，大版本各开一个。
+# 每月检查一次依赖：小版本合成一个 PR，大版本各开一个；CI 工具全部合成一个。
 version: 2
 updates:
   - package-ecosystem: "github-actions"
@@ -6,8 +6,9 @@ updates:
     schedule:
       interval: "monthly"
     groups:
-      minor-and-patch:
-        update-types: ["minor", "patch"]
+      # CI 工具不影响应用本身，大小版本都合成一个 PR
+      actions:
+        patterns: ["*"]
 
   - package-ecosystem: "pub"
     directory: "/"

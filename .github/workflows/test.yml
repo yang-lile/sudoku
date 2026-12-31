@@ -1,0 +1,51 @@
+# 开 PR 时自动跑；发版（release.yml）也调用这一份，测试步骤只在这里维护。
+name: test
+
+on:
+  pull_request:
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.50.1' # 与 .fvmrc、release.yml 保持一致
+
+jobs:
+  app:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get
+      - run: flutter analyze
+      - run: flutter test
+      - name: C 核心自测（含 ASan/UBSan）
+        run: |
+          cc -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
+            -Isrc src/core/*.c tool/core_test.c -o core_test -lm
+          ./core_test 200 quick
+
+  server:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: server/go.mod
+          cache: false
+      - run: go vet ./...
+      - run: go test ./...

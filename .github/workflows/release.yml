@@ -41,22 +41,7 @@ jobs:
           echo "number=${GITHUB_RUN_NUMBER}" >> "$GITHUB_OUTPUT"
 
   test:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v4
-      - uses: subosito/flutter-action@v2
-        with:
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          channel: stable
-          cache: true
-      - run: flutter pub get
-      - run: flutter analyze
-      - run: flutter test
-      - name: C 核心自测（含 ASan/UBSan）
-        run: |
-          cc -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Isrc src/core/*.c tool/core_test.c -o core_test -lm
-          ./core_test 200 quick
+    uses: ./.github/workflows/test.yml
 
   android:
     needs: [version, test]
