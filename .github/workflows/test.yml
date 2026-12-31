@@ -38,7 +38,7 @@ jobs:
   # C 核心：每种规则一个小任务，由所有核心轮流领取；新增规则会自动分进去。
   core:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 90 # PR 约 10 分钟；发版做完整内存检查约 40 分钟
     steps:
       - uses: actions/checkout@v4
       - name: 正确性（每种规则 200 题）
