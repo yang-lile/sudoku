@@ -32,9 +32,6 @@ dependencies:
     sdk: flutter
   material_ui: ^1.1.0
 
-  # The following adds the Cupertino Icons font to your application.
-  # Use with the CupertinoIcons class for iOS style icons.
-  cupertino_icons: ^1.0.8
   hooks: ^2.2.0
   code_assets: ^2.2.0
   native_toolchain_c: ^0.19.7
