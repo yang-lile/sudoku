@@ -1,6 +1,6 @@
 /* C 核心批量自测与分布统计。
  *   cc -O2 -std=c99 -Isrc src/core/?*.c tool/core_test.c -o build/core_test
- *   build/core_test [每个题族的题数，默认 200]
+ *   build/core_test [每个题族的题数，默认 200] [quick：跳过按难度查找] [分几份 第几份]
  * 对每道题检查：唯一解、答案合法、逐步提示不与答案矛盾、序列号往返。 */
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,10 +44,13 @@ int main(int argc, char **argv) {
                                 "oddeven",  "kropki",   "xv",       "inequality", "thermo",   "arrow",
                                 "whisper",  "renban",   "sandwich", "littlekill"};
   int n = argc > 1 ? atoi(argv[1]) : 200, f, i, k, fail = 0;
+  /* 第三、四个参数：分成几份、跑第几份（从 0 起），供 CI 并行；第 0 份另跑规则清单和随机摆放 */
+  int parts = argc > 4 ? atoi(argv[3]) : 1, part = argc > 4 ? atoi(argv[4]) : 0;
+  if (n < 1 || parts < 1 || part < 0 || part >= parts) return 2;
   uint8_t p[81], s[81], lay[SDK_LAYOUT_SIZE];
   for (f = 0; f < SDK_VARIANT_COUNT; f++) {
     int lv[SDK_LEVEL_MAX + 1] = {0}, givens = 0, bad = 0;
-    if (f == SDK_FAMILY_RANDOM) continue;
+    if (f == SDK_FAMILY_RANDOM || f % parts != part) continue;
     double make = 0, slow = 0;
     for (i = 0; i < n; i++) {
       char text[SDK_SERIAL_CAP];
@@ -86,7 +89,7 @@ int main(int argc, char **argv) {
            100.0 * lv[5] / n, 100.0 * lv[6] / n, 100.0 * lv[0] / n, (double)givens / n, make * 1000 / n, slow * 1000, bad);
     fflush(stdout);
   }
-  { /* 损坏的规则清单必须被 sdk_layout_ok 拒绝，且其余接口不越界 */
+  if (part == 0) { /* 损坏的规则清单必须被 sdk_layout_ok 拒绝，且其余接口不越界 */
     static const uint8_t broken[][6] = {
         {SDK_R_KIND_COUNT, 0, 0, 0, 0, 0}, /* 未知种类 */
         {SDK_R_ODD, 2, 0, 0, 3, 4},        /* 奇偶只能标一格 */
@@ -115,7 +118,7 @@ int main(int argc, char **argv) {
       puts("  !! 超出容量的规则清单没有被拒绝");
     }
   }
-  {
+  if (part == 0) {
     int none[82] = {0}, one[82] = {0}, many[82] = {0}, cap = 0;
     double t = now(), slow = 0;
     for (i = 0; i < n * 10; i++) {

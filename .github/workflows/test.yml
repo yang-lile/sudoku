@@ -4,6 +4,11 @@ name: test
 on:
   pull_request:
   workflow_call:
+    inputs:
+      sanitize_count:
+        description: 内存检查时每种规则测多少题（很慢，PR 用默认的 20，发版用 200）
+        type: number
+        default: 20
 
 permissions:
   contents: read
@@ -29,11 +34,24 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze
       - run: flutter test
-      - name: C 核心自测（含 ASan/UBSan）
+
+  # C 核心：每种规则一个小任务，由所有核心轮流领取；新增规则会自动分进去。
+  core:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: 正确性（每种规则 200 题）
+        run: |
+          cc -std=c99 -O2 -Isrc src/core/*.c tool/core_test.c -o core_test -lm
+          seq 0 21 | xargs -P "$(nproc)" -I{} ./core_test 200 quick 22 {}
+      - name: 内存检查（ASan/UBSan）
+        env:
+          COUNT: ${{ inputs.sanitize_count || 20 }}
         run: |
           cc -std=c99 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer \
-            -Isrc src/core/*.c tool/core_test.c -o core_test -lm
-          ./core_test 200 quick
+            -Isrc src/core/*.c tool/core_test.c -o core_test_san -lm
+          seq 0 21 | xargs -P "$(nproc)" -I{} ./core_test_san "$COUNT" quick 22 {}
 
   server:
     runs-on: ubuntu-latest
